@@ -30,24 +30,41 @@ user).
 
    Reconnect after reboot before continuing.
 
-2. **Set a stable, unique hostname**:
+2. **Set a stable, unique hostname and update `/etc/hosts`**:
 
    ```bash
    sudo hostnamectl set-hostname <HOST_NAME>
+   ```
+
+   Update `/etc/hosts` to map loopback and IP addresses to `<HOST_NAME>` (and optional FQDN `<HOST_NAME>.<DOMAIN>`) to prevent `sudo` resolution warnings and ensure proper local name resolution:
+
+   ```text
+   127.0.0.1 localhost
+   127.0.1.1 <HOST_NAME>
+   <LINODE_PUBLIC_IP> <HOST_NAME>.<DOMAIN> <HOST_NAME>
+   <LINODE_IPV6_ADDRESS> <HOST_NAME>.<DOMAIN> <HOST_NAME>
    ```
 
    Use a placeholder, non-identifying hostname in any example committed to
    this repository; the real value stays outside Git per [Secrets and
    private information](secrets.md).
 
-3. **Verify time synchronization** (Ubuntu 26.04 uses `systemd-timesyncd` by
-   default):
+3. **Set local operator timezone and verify time synchronization**:
+
+   Set the timezone to match the local operator's timezone (e.g. `America/New_York`, `America/Toronto`, `Europe/London`, `Asia/Tokyo`, `Asia/Hong_Kong`):
+
+   ```bash
+   # List available timezones: timedatectl list-timezones
+   sudo timedatectl set-timezone '<OPERATOR_TIMEZONE>'
+   ```
+
+   Then verify time synchronization (Ubuntu 26.04 uses `systemd-timesyncd` by default):
 
    ```bash
    timedatectl status
    ```
 
-   Confirm `System clock synchronized: yes` and `NTP service: active`.
+   Confirm `Time zone: <OPERATOR_TIMEZONE>`, `System clock synchronized: yes`, and `NTP service: active`.
 
 4. **Create the non-root operator account**:
 

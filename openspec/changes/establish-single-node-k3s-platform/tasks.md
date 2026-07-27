@@ -15,7 +15,7 @@
 
 ## 3. Document Ubuntu and Tailscale Baseline
 
-- [x] 3.1 Write the Ubuntu 26.04 bootstrap sequence covering patches, hostname, time synchronization, non-root operator creation, key installation, sudo verification, and minimal services.
+- [x] 3.1 Write the Ubuntu 26.04 bootstrap sequence covering patches, hostname, /etc/hosts resolution, local operator timezone configuration, time synchronization, non-root operator creation, key installation, sudo verification, and minimal services.
 - [x] 3.2 Add explicit checkpoints requiring a retained session, provider console, second key-authenticated session, and verified sudo before SSH restrictions are applied.
 - [x] 3.3 Document Tailscale installation and a tagged, directional access policy that permits operator-to-VPS administration without granting VPS-to-operator-device access.
 - [x] 3.4 Document host firewall rules compatible with K3s and Cloudflare, including private SSH/API access and prohibited public or overlay ports.

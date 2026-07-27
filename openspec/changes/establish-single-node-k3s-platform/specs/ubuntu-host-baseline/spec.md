@@ -29,9 +29,17 @@ reachability to operator devices.
 
 ### Requirement: Host security baseline is reproducible
 The guidance SHALL cover security updates, optional maintenance-window reboots,
-AppArmor verification, time synchronization, persistent bounded logs, minimal
-installed services, and host firewall rules compatible with K3s.
+AppArmor verification, local operator timezone configuration, time synchronization,
+hosts file resolution, persistent bounded logs, minimal installed services, and
+host firewall rules compatible with K3s.
 
 #### Scenario: Host baseline is verified after reboot
 - **WHEN** the operator completes the baseline and reboots the VPS
 - **THEN** documented checks confirm updates, AppArmor, logging, Tailscale, SSH policy, firewall policy, and time synchronization
+
+### Requirement: System timezone and hosts file resolution are configured
+The host guidance SHALL instruct the operator to set the system timezone to the local operator timezone (`timedatectl set-timezone '<OPERATOR_TIMEZONE>'`) and update `/etc/hosts` with the custom hostname to prevent loopback and `sudo` resolution warnings.
+
+#### Scenario: Timezone and hosts file configuration
+- **WHEN** the operator performs host baseline configuration
+- **THEN** the local operator timezone is set via `timedatectl` and `/etc/hosts` contains static mapping for the custom hostname
