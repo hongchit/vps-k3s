@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+private/
+secrets/
+.kube/
+kubeconfig
+kubeconfig.*
+k3s.yaml
+*.pem
+*.key
+*.p12
+*.pfx
+.DS_Store
+.vscode/

@@ -1,0 +1,14 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+    volumes:
+      - ..:/workspaces/vps-k3s:cached
+      - codex-home:/home/vscode/.codex
+      - claude-home:/home/vscode/.claude
+    command: sleep infinity
+
+volumes:
+  codex-home:
+  claude-home:

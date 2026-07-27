@@ -1,0 +1,29 @@
+schema: spec-driven
+
+context: |
+  Purpose: Explore and document human-operated VPS hardening and k3s deployment.
+  Initial target: One Linode running Ubuntu 24.04 LTS and a single k3s server
+  using its embedded SQLite datastore.
+  Future target: Add DigitalOcean guidance without mixing provider-specific
+  details into shared host and k3s guidance.
+  Artifacts: Markdown documentation and Bash helper or validation scripts.
+  Environment: Author and validate inside the Dev Container. Do not provision
+  cloud resources, connect to a VPS, or execute remote installation commands
+  from the container.
+  Security: Never commit credentials, private keys, kubeconfigs, tokens, or
+  real infrastructure identifiers. Use explicit placeholders in examples.
+  Sources: Prefer current primary documentation from K3s and the relevant
+  cloud provider. Record the review date for operational guidance.
+  Style: Human-run commands must explain their effect, prerequisites,
+  verification, failure handling, and rollback or recovery path.
+
+rules:
+  proposal:
+    - State the human operator outcome and the remote systems affected.
+    - Include non-goals, security impact, secret handling, and source links.
+  design:
+    - Separate provider provisioning, host hardening, and k3s configuration.
+    - Add safety checkpoints before changes that can interrupt SSH access.
+  tasks:
+    - Keep remote execution as an explicit human step.
+    - Include documentation, linting, and verification work.

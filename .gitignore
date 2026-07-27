@@ -1,0 +1,22 @@
+# Local operator configuration
+.env
+.env.*
+!.env.example
+
+# Private infrastructure material
+private/
+secrets/
+.kube/
+kubeconfig
+kubeconfig.*
+k3s.yaml
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# Local editor and operating-system state
+.DS_Store
+.vscode/
