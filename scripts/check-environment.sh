@@ -15,6 +15,7 @@ readonly REQUIRED_COMMANDS=(
   codex
   openspec
   claude
+  agy
   markdownlint-cli2
 )
 
@@ -39,5 +40,6 @@ npm --version
 codex --version
 openspec --version
 claude --version
+agy --version
 shellcheck --version | head -n 2
 shfmt --version

@@ -37,10 +37,16 @@ codex login status
 claude auth login
 claude auth status
 
+# Start Antigravity and complete its browser or remote authorization flow.
+agy
+
 openspec config list
 openspec list
 openspec validate --all --strict --no-interactive
 ```
+
+For automatic setup, update checks, manual upgrades, and recovery guidance,
+see the [Dev Container lifecycle scripts](.devcontainer/README.md).
 
 ## Project guide
 

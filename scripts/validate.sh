@@ -6,6 +6,7 @@ cd "$(git rev-parse --show-toplevel)"
 readonly DOC_FILES=(
   README.md
   AGENTS.md
+  .devcontainer/README.md
   docs/architecture.md
   docs/hardening.md
   docs/k3s-setup.md
@@ -27,15 +28,24 @@ for shell_file in "${shell_files[@]}"; do
 done
 
 shellcheck "${shell_files[@]}"
-shfmt -d -i 2 -ci .devcontainer/post-create.sh scripts
+shfmt -d -i 2 -ci "${shell_files[@]}"
 
 markdownlint-cli2 \
   "README.md" \
   "AGENTS.md" \
+  ".devcontainer/**/*.md" \
   "docs/**/*.md"
 
 yq . .devcontainer/docker-compose.yml >/dev/null
 yq . openspec/config.yaml >/dev/null
+jq --exit-status . .devcontainer/devcontainer.json >/dev/null
+
+if [[ ! -L .agents/skills ]] ||
+  [[ "$(readlink .agents/skills)" != '../.agent/skills' ]]; then
+  printf '%s\n' \
+    'error: .agents/skills must link to ../.agent/skills for Antigravity CLI.' >&2
+  exit 1
+fi
 
 git check-ignore --quiet --no-index .env
 git check-ignore --quiet --no-index private/example.txt

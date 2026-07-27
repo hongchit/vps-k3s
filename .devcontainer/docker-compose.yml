@@ -7,8 +7,10 @@ services:
       - ..:/workspaces/vps-k3s:cached
       - codex-home:/home/vscode/.codex
       - claude-home:/home/vscode/.claude
+      - antigravity-home:/home/vscode/.gemini
     command: sleep infinity
 
 volumes:
   codex-home:
   claude-home:
+  antigravity-home:
