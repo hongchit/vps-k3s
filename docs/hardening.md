@@ -1,57 +1,291 @@
-# Ubuntu Hardening Guide
+# Ubuntu and Tailscale Baseline
 
-Reviewed: 2026-07-26
+Reviewed: 2026-07-27
 
-This is a safety-oriented starting point for a human operator. Exact commands
-and firewall rules require a reviewed OpenSpec change because an incorrect
-sequence can remove administrative access.
+This phase turns a freshly created Ubuntu Server 26.04 LTS Linode (see
+[Linode and Cloudflare foundation](linode-cloudflare.md)) into a hardened host
+ready for [Single-node K3s setup](k3s-setup.md). Every command below is run
+by a human operator over SSH or console; no repository script performs any
+of it.
 
-## Safety checkpoints
+**Safety rule**: never proceed to the next numbered step until the current
+step's verification passes. If a verification fails, stop and use the
+recovery procedure listed with that step — do not continue applying further
+restrictions.
 
-Before changing SSH or firewall policy:
+## 3.1 Bootstrap sequence
 
-1. Confirm Linode console access and recovery procedures.
-2. Keep the current administrative session open.
-3. Create a limited operator account with only the required sudo access.
-4. Add the operator's public SSH key.
-5. Open a second session and verify login plus controlled sudo access.
-6. Confirm the cloud firewall and host firewall both allow the verified
-   administrative source.
-7. Only then consider disabling password authentication or direct root login.
+Connect using the bootstrap SSH rule from [Linode and Cloudflare
+foundation](linode-cloudflare.md#22-default-deny-linode-cloud-firewall)
+(temporary source-IP-restricted TCP 22, root or the Linode-provided default
+user).
 
-If any checkpoint fails, stop and restore the previous working configuration
-from the still-open session or provider console.
+1. **Patch the system**:
 
-## Baseline topics
+   ```bash
+   sudo apt update
+   sudo apt full-upgrade -y
+   sudo reboot
+   ```
 
-A hardening proposal should cover:
+   Reconnect after reboot before continuing.
 
-- installation of current Ubuntu security updates;
-- time synchronization and a stable unique hostname;
-- a limited administrative account and key-based SSH;
-- SSH configuration validation with `sshd -t` before reload;
-- Linode Cloud Firewall rules and host firewall rules;
-- unattended security-update policy and reboot expectations;
-- log review, authentication alerts, and optional brute-force protection;
-- backup, recovery, and provider-console access;
-- removal or disabling of services that are not required.
+2. **Set a stable, unique hostname**:
 
-## Network policy
+   ```bash
+   sudo hostnamectl set-hostname <HOST_NAME>
+   ```
 
-Use layered controls:
+   Use a placeholder, non-identifying hostname in any example committed to
+   this repository; the real value stays outside Git per [Secrets and
+   private information](secrets.md).
 
-- Restrict SSH to known administrative source ranges.
-- Restrict TCP 6443, the Kubernetes API, to required administrative or node
-  sources.
-- Expose HTTP and HTTPS only when workloads require them.
-- Never expose the Flannel VXLAN port, UDP 8472, to the public internet.
-- Review k3s pod and service CIDRs before creating host firewall rules.
+3. **Verify time synchronization** (Ubuntu 26.04 uses `systemd-timesyncd` by
+   default):
 
-The exact policy depends on cluster topology, ingress design, and operator
-network addresses. Store real addresses outside Git.
+   ```bash
+   timedatectl status
+   ```
 
-## Deliberate exclusions
+   Confirm `System clock synchronized: yes` and `NTP service: active`.
 
-This foundation does not select a compliance benchmark, replace the Ubuntu
-kernel, configure intrusion prevention, or claim production hardening. Those
-choices require a threat model and a separate OpenSpec proposal.
+4. **Create the non-root operator account**:
+
+   ```bash
+   sudo adduser <OPERATOR_USER>
+   sudo usermod -aG sudo <OPERATOR_USER>
+   ```
+
+5. **Install the operator's public SSH key** (generated and tested outside
+   this repository, per the roadmap's Phase 0):
+
+   ```bash
+   sudo -u <OPERATOR_USER> mkdir -p /home/<OPERATOR_USER>/.ssh
+   sudo -u <OPERATOR_USER> chmod 700 /home/<OPERATOR_USER>/.ssh
+   echo '<OPERATOR_PUBLIC_KEY>' | sudo -u <OPERATOR_USER> tee -a /home/<OPERATOR_USER>/.ssh/authorized_keys
+   sudo -u <OPERATOR_USER> chmod 600 /home/<OPERATOR_USER>/.ssh/authorized_keys
+   ```
+
+6. **Verify sudo** works for the new account before ending the original
+   session — see the checkpoint sequence in
+   [3.2](#32-checkpoints-before-restricting-access).
+
+7. **Disable services not required** by this platform (adjust for the
+   actual Linode image's defaults; verify a service is genuinely unused
+   before disabling it):
+
+   ```bash
+   systemctl list-unit-files --state=enabled
+   ```
+
+## 3.2 Checkpoints before restricting access
+
+SSH and firewall restrictions are applied **only** after every checkpoint
+below passes, in order, without closing the original bootstrap session:
+
+1. **Retained session**: the original bootstrap SSH (or Lish/Glish console)
+   session from [3.1](#31-bootstrap-sequence) stays open and unused as a
+   fallback throughout the remaining checkpoints.
+2. **Provider console verified**: confirm Lish/Glish access from Cloud
+   Manager works right now, independent of SSH (already checked in [Linode
+   and Cloudflare foundation](linode-cloudflare.md#21-linode-prerequisites),
+   re-verify here since it is the ultimate recovery path).
+3. **Second key-authenticated session**: from a *second* terminal, open a
+   new SSH session as `<OPERATOR_USER>` using the installed key:
+
+   ```bash
+   ssh <OPERATOR_USER>@<LINODE_PUBLIC_IP>
+   ```
+
+   Confirm login succeeds without a password prompt.
+4. **Verified sudo**: in that second session, confirm sudo works:
+
+   ```bash
+   sudo whoami   # must print: root
+   ```
+
+5. **Verified Tailscale access**: complete [3.3](#33-tailscale-installation-and-access-policy)
+   and open a *third* session over Tailscale before touching public SSH
+   exposure.
+
+Only after all five checkpoints pass may [3.4](#34-host-firewall)'s SSH
+restriction be applied. If any checkpoint fails, stop, keep the original
+session open, and fix the failure using that session or the provider
+console before retrying.
+
+## 3.3 Tailscale installation and access policy
+
+1. **Install Tailscale** (official installer, run interactively so the
+   operator reviews it):
+
+   ```bash
+   curl -fsSL https://tailscale.com/install.sh | sh
+   sudo tailscale up --ssh=false --advertise-tags=tag:vps
+   ```
+
+   `--ssh=false` is deliberate: this platform uses OpenSSH over Tailscale's
+   network path, not Tailscale SSH, to keep one consistent SSH
+   configuration and audit trail. Authenticate the node via the printed
+   login URL in the tailnet the operator controls.
+
+2. **Tag the node** `tag:vps` (or the tag configured in the tailnet's ACL)
+   so its access policy is defined by tag, not by individual node identity.
+
+3. **Define a directional ACL grant** in the Tailscale admin console (or
+   `tailscale.json`/ACL policy file) so operator devices can reach the VPS,
+   but the VPS cannot reach operator devices:
+
+   ```jsonc
+   {
+     "tagOwners": {
+       "tag:vps": ["autogroup:admin"],
+       "tag:operator": ["autogroup:admin"]
+     },
+     "grants": [
+       {
+         "src": ["tag:operator"],
+         "dst": ["tag:vps"],
+         "ip": ["22", "6443", "<HEADLAMP_PORT>"]
+       }
+     ]
+   }
+   ```
+
+   There is no grant with `src: ["tag:vps"]`, so the VPS has no path to
+   `tag:operator` devices — satisfying the directional requirement in
+   [Architecture and responsibilities](architecture.md#trust-and-traffic-boundary).
+   Tag the operator's own administrative devices `tag:operator`.
+
+4. **Verify** from an authorized tailnet client:
+
+   ```bash
+   tailscale status
+   ssh <OPERATOR_USER>@<VPS_TAILSCALE_IP_OR_MAGICDNS_NAME>
+   ```
+
+   This is the "third session" required by checkpoint 5 in
+   [3.2](#32-checkpoints-before-restricting-access).
+
+5. **Verify the negative case** from the VPS itself: attempt to reach an
+   operator device's Tailscale IP and confirm it is denied by the ACL
+   (expect a timeout or connection refused, not a successful connection).
+
+## 3.4 Host firewall
+
+Configure `ufw` (or `nftables`, if preferred) on the host, layered
+underneath the Linode Cloud Firewall from [Linode and Cloudflare
+foundation](linode-cloudflare.md#22-default-deny-linode-cloud-firewall):
+
+```bash
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow in on tailscale0 to any port 22 proto tcp
+sudo ufw allow in on tailscale0 to any port 6443 proto tcp
+sudo ufw allow 443/tcp
+sudo ufw enable
+```
+
+Rules:
+
+- **SSH (22)** and the **Kubernetes API (6443)** are allowed only on the
+  `tailscale0` interface — never from the public interface, even though the
+  provider firewall also restricts them. This is defense in depth.
+- **HTTPS (443)** is allowed publicly at the host level because the
+  provider firewall already restricts its source to Cloudflare ranges; the
+  host does not duplicate an IP allowlist that would need independent
+  upkeep, but Traefik itself only serves configured hostnames.
+- **Do not** open the Flannel VXLAN port (UDP 8472) or any other K3s overlay
+  port publicly; K3s's default networking only requires these between
+  cluster nodes, and this is a single-node cluster with no other nodes to
+  reach it from.
+- **Do not** open TCP 6443 or 22 on the public interface under any
+  circumstance in the steady state, including temporarily — use Tailscale
+  or the provider console instead.
+
+Once this rule set is applied and verified (checkpoint 5 already confirmed
+Tailscale SSH works), remove the temporary bootstrap SSH rule from the
+Linode Cloud Firewall (task 2.2's temporary rule).
+
+## 3.5 AppArmor, logging, and updates
+
+1. **Verify AppArmor** is active (Ubuntu Server enables it by default):
+
+   ```bash
+   sudo aa-status
+   ```
+
+   Confirm the summary reports AppArmor is loaded with enforced profiles.
+   Do not disable it.
+
+2. **Configure persistent journald logging** with a bounded size, in
+   `/etc/systemd/journald.conf.d/persistent-bounded.conf`:
+
+   ```ini
+   [Journal]
+   Storage=persistent
+   SystemMaxUse=500M
+   MaxRetentionSec=90day
+   ```
+
+   ```bash
+   sudo systemctl restart systemd-journald
+   ```
+
+3. **Enable unattended security updates**:
+
+   ```bash
+   sudo apt install -y unattended-upgrades
+   sudo dpkg-reconfigure -plow unattended-upgrades
+   ```
+
+   Configuration and the maintenance-window reboot policy are documented in
+   full, including verification, in [Automated
+   maintenance](maintenance.md#61-ubuntu-unattended-security-updates) —
+   this step installs the package; that document defines the schedule and
+   window.
+
+## 3.6 Post-change and post-reboot verification
+
+After **every** access-affecting change in this document (SSH restriction,
+firewall rule, Tailscale policy), verify before moving to the next step:
+
+```bash
+# SSH: confirm only the operator account and only key auth are permitted
+sudo sshd -t                       # validates config syntax before any reload
+sudo grep -E '^(PermitRootLogin|PasswordAuthentication)' /etc/ssh/sshd_config
+
+# Tailscale: confirm the node is connected and tagged correctly
+tailscale status --json | jq '.Self.Tags'
+
+# Host firewall: confirm the expected rule set
+sudo ufw status verbose
+```
+
+After a reboot (bootstrap patching, kernel update, or a later unattended
+maintenance reboot), verify:
+
+```bash
+uptime -s                          # confirm the reboot actually happened
+timedatectl status                 # time sync recovered
+sudo aa-status                     # AppArmor still enforced
+tailscale status                   # tailnet reconnected
+sudo ufw status verbose            # firewall rules persisted
+ssh <OPERATOR_USER>@<VPS_TAILSCALE_IP_OR_MAGICDNS_NAME> true   # from a second host
+```
+
+**Failure handling and recovery**: if any post-change or post-reboot check
+fails:
+
+1. Do not proceed to the next task or document.
+2. If SSH over Tailscale is unreachable, use the Linode Lish/Glish console
+   (verified in [Linode and Cloudflare
+   foundation](linode-cloudflare.md#21-linode-prerequisites)) to log in
+   locally and inspect `journalctl -u ssh -u tailscaled -u ufw`.
+3. Revert the specific change that preceded the failure (for example,
+   restore the previous `sshd_config` or `ufw` rule) from the console
+   session, then re-verify.
+4. If the host is unrecoverable through the console, treat it as
+   compromised or broken and rebuild from [Linode and Cloudflare
+   foundation](linode-cloudflare.md) rather than continuing to patch it in
+   place — consistent with the migration plan's "rebuild rather than trust
+   in place" principle.

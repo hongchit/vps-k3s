@@ -1,69 +1,273 @@
-# Single-Node k3s Setup
+# Single-Node K3s Setup
 
-Reviewed: 2026-07-26
+Reviewed: 2026-07-27
 
-The initial architecture is one Ubuntu 26.04 LTS server running the k3s control
-plane, agent, and embedded SQLite datastore. It is intended for learning and
-small workloads, not high availability.
+This phase installs one K3s server on the hardened host from [Ubuntu and
+Tailscale baseline](hardening.md). The architecture is one Ubuntu 26.04 LTS
+node running the K3s control plane, agent, and embedded SQLite datastore —
+intended for disposable portfolio demonstrations, not high availability. See
+[Architecture and responsibilities](architecture.md) for how this layer
+relates to administration ([Private cluster
+administration](administration.md)), upgrades ([Automated
+maintenance](maintenance.md)), and workloads ([Portfolio workload
+handoff](workload-handoff.md)).
 
-## Before installation
+All installation commands are run by a human operator over SSH (via
+Tailscale); no repository script performs any of this.
 
-A human operator should verify:
+## 4.1 Selecting the initial K3s release
 
-- at least two CPU cores and 2 GB RAM, plus workload capacity;
-- SSD-backed storage and sufficient free space;
-- unique hostname, modern kernel, cgroups, and systemd;
-- outbound access for required downloads and images;
-- deliberate firewall treatment for TCP 6443 and workload ingress;
-- a secure path to store the resulting kubeconfig outside Git;
-- an explicit k3s release selected from official release information.
+Choose an explicit K3s version from the [release
+list](https://github.com/k3s-io/k3s/releases) rather than an unpinned
+"latest" install. Prefer the most recent version on the **stable** channel
+at review time, since [Automated maintenance](maintenance.md) later
+configures the system-upgrade-controller to track that same channel — using
+stable for both the initial install and subsequent upgrades avoids an
+immediate version-skew jump.
 
-## Installation shape
+Record the selected version here once chosen for this deployment:
+`INSTALL_K3S_VERSION="<K3S_VERSION>"` (placeholder — do not commit a real
+production version tied to a live host if that would identify the
+deployment; a generic example version is fine for documentation purposes).
 
-The official k3s installer can install and register a systemd service. A future
-OpenSpec proposal should replace the placeholders below with a reviewed,
-explicit version and configuration:
+## 4.2 Installation
 
-```bash
-curl -sfL https://get.k3s.io |
-  INSTALL_K3S_VERSION="<K3S_VERSION>" \
-  sh -s - server
-```
+1. Create `/etc/rancher/k3s/config.yaml` **before** running the installer,
+   so the first start already has the required configuration:
 
-Before a human runs it, the proposal must document:
+   ```yaml
+   # /etc/rancher/k3s/config.yaml
+   write-kubeconfig-mode: "0600"
+   tls-san:
+     - "<VPS_TAILSCALE_IP_OR_MAGICDNS_NAME>"
+   secrets-encryption: true
+   node-external-ip: "<LINODE_PUBLIC_IP>"
+   ```
 
-- why the selected version is appropriate;
-- the integrity and trust decision for the installer;
-- required server configuration in `/etc/rancher/k3s/config.yaml`;
-- packaged components retained or disabled;
-- firewall changes and administrative access;
-- verification, upgrade, backup, and uninstall paths.
+   - `secrets-encryption: true` must be set **before first start** — it
+     cannot be enabled retroactively without a separate re-key procedure.
+   - `tls-san` should list the Tailscale address the operator will use to
+     reach the API, since the API is never reached over the public IP.
+   - No `datastore-endpoint` is set: this uses the default embedded SQLite
+     datastore, matching the single-node, non-HA design.
+   - CNI, network-policy controller, and Traefik are left at their K3s
+     defaults (no `--flannel-backend`, `--disable-network-policy`, or
+     `--disable=traefik` overrides), per the design decision to minimize
+     memory and maintenance on a 4 GB host.
 
-Do not place tokens in command history or make kubeconfig world-readable.
+2. Run the pinned installer:
 
-## Verification checklist
+   ```bash
+   curl -sfL https://get.k3s.io |
+     INSTALL_K3S_VERSION="<K3S_VERSION>" \
+     sh -s - server
+   ```
 
-After a human-operated installation:
+3. K3s installs and starts as the `k3s` systemd service, binding the
+   Kubernetes API to all interfaces on TCP 6443. Public reachability is
+   prevented by the host firewall from [Ubuntu and Tailscale
+   baseline](hardening.md#34-host-firewall), which allows 6443 only on
+   `tailscale0`, and by the Linode Cloud Firewall from [Linode and
+   Cloudflare foundation](linode-cloudflare.md#22-default-deny-linode-cloud-firewall),
+   which never opens 6443 at all.
+
+## 4.3 Verification
 
 ```bash
 sudo systemctl status k3s
 sudo k3s kubectl get nodes -o wide
 sudo k3s kubectl get pods --all-namespaces
 sudo k3s kubectl cluster-info
+sudo k3s kubectl get componentstatuses 2>/dev/null || true   # informational only; deprecated API
 ```
 
-The operator should also verify:
+Confirm:
 
-- the node reports `Ready`;
-- CoreDNS and other selected packaged components are healthy;
-- local-path storage matches the workload's durability expectations;
-- ingress exposure matches the cloud and host firewall policy;
-- reboot persistence works;
-- backup and recovery steps are documented and tested.
+- **Node**: exactly one node, `STATUS: Ready`.
+- **System pods**: CoreDNS, the local-path-provisioner, metrics-server, and
+  Traefik (in `kube-system`) all report `Running`/`Ready`.
+- **DNS**: `sudo k3s kubectl run -it --rm dns-test --image=busybox --restart=Never -- nslookup kubernetes.default` resolves successfully.
+- **Ingress**: `sudo k3s kubectl get svc -n kube-system traefik` shows a
+  `LoadBalancer`/`ClusterIP` service bound to the node.
+- **Datastore**: `sudo k3s kubectl get --raw /db/info 2>/dev/null || sudo systemctl status k3s | grep -i sqlite` confirms embedded SQLite (no external datastore configured).
+- **Reboot persistence**:
 
-## Configuration changes
+  ```bash
+  sudo reboot
+  # after reconnecting over Tailscale:
+  sudo systemctl status k3s
+  sudo k3s kubectl get nodes
+  ```
 
-Prefer a reviewed configuration file over a long collection of installer
-environment variables. Re-running the installer can replace persisted
-environment settings if options are omitted, while configuration-file values
-remain separately managed.
+- **API exposure**: repeat the negative checks from [Linode and Cloudflare
+  foundation](linode-cloudflare.md#24-verifying-the-edge-boundary) — TCP
+  6443 must not be reachable from outside the tailnet.
+- **Secret encryption**:
+
+  ```bash
+  sudo k3s secrets-encrypt status
+  ```
+
+  Confirm the output reports encryption **Enabled** and the encryption
+  status is not mid-rotation (`Current Rotation Stage: reencrypt_finished`
+  or equivalent completed state on first install).
+
+## Origin TLS for public ingress
+
+Once the cluster is verified, inject the Cloudflare Origin CA certificate
+created in [Linode and Cloudflare
+foundation](linode-cloudflare.md#23-cloudflare-dns-and-origin-ca) as a
+Kubernetes Secret, typed for Traefik's default TLS store. Run this directly
+on the host so the private key never touches a file tracked by Git or a
+shell history entry with an unmasked path:
+
+```bash
+sudo k3s kubectl create namespace edge
+sudo k3s kubectl create secret tls cloudflare-origin-cert \
+  --namespace edge \
+  --cert=/path/outside/repo/origin.pem \
+  --key=/path/outside/repo/origin-key.pem
+```
+
+Reference `edge/cloudflare-origin-cert` from each portfolio project's
+`IngressRoute`/`Ingress` TLS configuration (documented per-project in
+[Portfolio workload handoff](workload-handoff.md)); this repository does not
+define application-specific ingress objects.
+
+## 4.4 Bounded multi-project tenancy foundations
+
+These are public-safe, placeholder-named examples a consuming project
+adapts — not a deployment this repository performs. K3s's default
+networking is **not** a hostile multi-tenant boundary; namespaces and RBAC
+here provide organizational containment among trusted, self-owned portfolio
+projects, not isolation from an untrusted tenant.
+
+```yaml
+# namespace-template.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: project-<PROJECT_NAME>
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: project-<PROJECT_NAME>-deployer
+  namespace: project-<PROJECT_NAME>
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: project-<PROJECT_NAME>-editor
+  namespace: project-<PROJECT_NAME>
+rules:
+  - apiGroups: ["", "apps", "batch", "networking.k8s.io"]
+    resources: ["*"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: project-<PROJECT_NAME>-editor-binding
+  namespace: project-<PROJECT_NAME>
+subjects:
+  - kind: ServiceAccount
+    name: project-<PROJECT_NAME>-deployer
+    namespace: project-<PROJECT_NAME>
+roleRef:
+  kind: Role
+  name: project-<PROJECT_NAME>-editor
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: default-bounds
+  namespace: project-<PROJECT_NAME>
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "500m"
+        memory: "512Mi"
+      defaultRequest:
+        cpu: "100m"
+        memory: "128Mi"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: default-quota
+  namespace: project-<PROJECT_NAME>
+spec:
+  hard:
+    requests.cpu: "1"
+    requests.memory: "1Gi"
+    limits.cpu: "2"
+    limits.memory: "2Gi"
+    pods: "10"
+```
+
+The quota values above are conservative starting points for a 4 GB host
+running multiple projects simultaneously; a project needing more must
+justify it against the checkpoints in [Portfolio workload
+handoff](workload-handoff.md#75-resize-checkpoints).
+
+## 4.5 Kubeconfig and token handling
+
+- K3s writes the admin kubeconfig to `/etc/rancher/k3s/k3s.yaml` with mode
+  `0600` (enforced by `write-kubeconfig-mode` in [4.2](#42-installation)).
+- Retrieve it for local `kubectl`/k9s use (see [Private cluster
+  administration](administration.md#54-kubectl-and-k9s)) over Tailscale
+  only:
+
+  ```bash
+  scp <OPERATOR_USER>@<VPS_TAILSCALE_ADDR>:/etc/rancher/k3s/k3s.yaml ~/.kube/vps-k3s.yaml
+  chmod 600 ~/.kube/vps-k3s.yaml
+  ```
+
+  Edit the copied file's `server:` field to use the Tailscale address if it
+  does not already match the `tls-san` entry from [4.2](#42-installation).
+- The **node token** at `/var/lib/rancher/k3s/server/node-token` is needed
+  only if a second server/agent node is ever added — out of scope for this
+  single-node design — but is protected with root-only permissions by
+  default. Do not copy it off the host.
+- Neither the kubeconfig, the node token, nor
+  `/var/lib/rancher/k3s/server/cred` (encryption key material) is ever
+  copied into this repository, matching [Secrets and private
+  information](secrets.md) and the `.gitignore` patterns validated by
+  `scripts/validate.sh`.
+
+## 4.6 Service inspection, recreation, and limitations
+
+**Inspection**:
+
+```bash
+sudo systemctl status k3s
+sudo journalctl -u k3s -n 200 --no-pager
+sudo k3s kubectl get events --all-namespaces --sort-by=.lastTimestamp
+```
+
+**Uninstall and recreation** (the K3s installer places an uninstall script
+on the host):
+
+```bash
+sudo /usr/local/bin/k3s-uninstall.sh
+```
+
+Recreation follows [4.1](#41-selecting-the-initial-k3s-release) through
+[4.5](#45-kubeconfig-and-token-handling) again from a clean host, or from a
+freshly rebuilt Linode per the migration guidance in [Linode and Cloudflare
+foundation](linode-cloudflare.md). Because configuration is captured in this
+documentation and `/etc/rancher/k3s/config.yaml`, the **cluster** is
+deterministically reconstructable.
+
+**Limitations — explicitly not claimed**: this platform uses a single node
+with an embedded, unbacked SQLite datastore. There is no etcd, no external
+datastore, no automated snapshotting, and no off-site backup in this phase.
+**Recreating the cluster does not recover workload data** (persistent
+volumes, PostgreSQL contents, or anything else state-bearing) — see
+[Portfolio workload handoff](workload-handoff.md#initial-platform-assumes-disposable-workload-state)
+for the explicit disposable-state boundary. If durable recovery is ever
+required, it is a distinct future proposal (external datastore, backup
+tooling, or object storage), not an assumption of this platform.
