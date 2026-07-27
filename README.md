@@ -2,7 +2,7 @@
 
 This repository is a documentation-first workspace for exploring and preparing
 human-operated deployment of k3s on a VPS. The initial reference target is one
-Linode running Ubuntu 24.04 LTS.
+Linode running Ubuntu 26.04 LTS.
 
 ## Safety boundary
 

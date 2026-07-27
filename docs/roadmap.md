@@ -9,7 +9,7 @@ separate from reusable Ubuntu and k3s guidance.
 
 - Confirm the workload, availability target, budget, region, DNS, and backup
   expectations.
-- Select an Ubuntu 24.04 LTS Linode with at least the current k3s minimum of
+- Select an Ubuntu 26.04 LTS Linode with at least the current k3s minimum of
   two CPU cores and 2 GB RAM, plus capacity for the intended workload.
 - Decide which administrative IP ranges may reach SSH and the Kubernetes API.
 - Create and test an operator-owned SSH key outside this repository.

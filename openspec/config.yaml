@@ -2,7 +2,7 @@ schema: spec-driven
 
 context: |
   Purpose: Explore and document human-operated VPS hardening and k3s deployment.
-  Initial target: One Linode running Ubuntu 24.04 LTS and a single k3s server
+  Initial target: One Linode running Ubuntu 26.04 LTS and a single k3s server
   using its embedded SQLite datastore.
   Future target: Add DigitalOcean guidance without mixing provider-specific
   details into shared host and k3s guidance.
