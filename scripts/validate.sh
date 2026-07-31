@@ -7,14 +7,16 @@ readonly DOC_FILES=(
   README.md
   AGENTS.md
   .devcontainer/README.md
-  docs/architecture.md
-  docs/hardening.md
-  docs/k3s-setup.md
-  docs/administration.md
-  docs/maintenance.md
-  docs/workload-handoff.md
-  docs/linode-cloudflare.md
-  docs/references.md
+  docs/101-architecture.md
+  docs/201-linode-foundation.md
+  docs/301-hardening-bootstrap.md
+  docs/302-cloudflare-edge.md
+  docs/303-hardening-baseline.md
+  docs/401-k3s-setup.md
+  docs/501-administration.md
+  docs/601-maintenance.md
+  docs/701-workload-handoff.md
+  docs/801-references.md
   docs/roadmap.md
   docs/secrets.md
 )

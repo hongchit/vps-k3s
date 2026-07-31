@@ -1,15 +1,18 @@
 # Roadmap
 
-Reviewed: 2026-07-27
+Reviewed: 2026-07-30
 
 The project targets one Ubuntu Server 26.04 LTS Linode, sized initially at
 4 GB, running a single-node K3s platform for disposable portfolio
-demonstrations. See [Architecture and responsibilities](architecture.md) for
-the layer boundaries this roadmap follows.
+demonstrations. See [Architecture and responsibilities](101-architecture.md)
+for the layer boundaries this roadmap follows and for the file-numbering
+scheme (each phase below maps to a `docs/*.md` file whose numeric prefix
+matches the operator's run order).
 
 ## Phase 0: Decisions and prerequisites
 
-- Confirm the initial 4 GB Linode plan, region, and Ubuntu 26.04 LTS image.
+- Confirm the initial 4 GB Linode plan, region, Ubuntu 26.04 LTS image, and
+  whether the plan assigns a routable IPv6 address.
 - Confirm a Cloudflare zone is available for the portfolio hostname(s) and a
   Tailscale tailnet is available for private administration.
 - Decide the UTC maintenance window used for unattended reboots and K3s
@@ -17,30 +20,53 @@ the layer boundaries this roadmap follows.
 - Create and test an operator-owned SSH key outside this repository.
 - Choose and record an explicit K3s version before installation.
 
-## Phase 1: Linode and Cloudflare foundation
+## Phase 1: Linode foundation
 
 - Create the instance through Cloud Manager or a separately reviewed
   provisioning workflow, with account MFA and least-privilege credentials.
-- Apply a default-deny Linode Cloud Firewall with temporary bootstrap access
-  before exposing services.
-- Configure proxied Cloudflare DNS, Full (strict) mode, and an Origin CA
-  certificate.
-- Verify console access and provider recovery options before changing SSH.
+- Attach a default-deny Linode Cloud Firewall with **no inbound SSH rule of
+  any kind** — not even temporary. The firewall opens only TCP 443, and only
+  once Phase 3 (Cloudflare edge) is configured.
+- Verify Lish/Glish console access before any firewall change; the console
+  is the only access path used until Tailscale is verified in Phase 2.
 
-See [Linode and Cloudflare foundation](linode-cloudflare.md).
+See [Linode foundation](201-linode-foundation.md).
 
-## Phase 2: Ubuntu and Tailscale baseline
+## Phase 2: Hardening, part 1 — Lish bootstrap and Tailscale
 
 - Patch the operating system and create a limited sudo-capable operator
-  account.
-- Verify key-based access in a second session before restricting SSH.
-- Install Tailscale and verify a directional, tagged access policy.
-- Configure the host firewall, AppArmor, persistent bounded logging, and
+  account, entirely over the Lish console.
+- Install Tailscale immediately after the operator account and key are in
+  place, and verify a directional, tagged access policy — this is the
+  first and only SSH path this project ever creates.
+- Run the access-path checkpoints (Lish, operator account, sudo, Tailscale
+  SSH) before applying the host firewall restriction.
+- Configure the host firewall, covering both IPv4 and IPv6.
+
+See [Hardening, part 1: Lish bootstrap and Tailscale](301-hardening-bootstrap.md).
+
+## Phase 3: Cloudflare edge
+
+- Configure proxied Cloudflare `A`/`AAAA` DNS records, Full (strict) mode,
+  and an Origin CA certificate — only now, because the host behind it is
+  already hardened and reachable solely over Tailscale.
+- Add the TCP 443 rule to the Linode Cloud Firewall.
+- Verify the edge boundary: public traffic reaches the origin only through
+  Cloudflare, and direct-origin, SSH, Kubernetes API, and Headlamp access
+  all fail from outside the tailnet.
+
+See [Cloudflare edge](302-cloudflare-edge.md).
+
+## Phase 4: Hardening, part 2 — baseline services
+
+- Verify AppArmor, configure persistent bounded logging, and enable
   unattended security updates.
+- Run the full post-change and post-reboot verification drill covering
+  every access-affecting change from Phases 2–4.
 
-See [Ubuntu and Tailscale baseline](hardening.md).
+See [Hardening, part 2: baseline services](303-hardening-baseline.md).
 
-## Phase 3: Single-node K3s
+## Phase 5: Single-node K3s
 
 - Confirm host, kernel, cgroup, disk, and network prerequisites.
 - Install one K3s server with `/etc/rancher/k3s/config.yaml`, embedded
@@ -50,18 +76,18 @@ See [Ubuntu and Tailscale baseline](hardening.md).
 - Add namespace, RBAC, LimitRange, and ResourceQuota examples for bounded
   portfolio tenancy.
 
-See [Single-node K3s setup](k3s-setup.md).
+See [Single-node K3s setup](401-k3s-setup.md).
 
-## Phase 4: Private cluster administration
+## Phase 6: Private cluster administration
 
 - Install kubectl and k9s against a protected kubeconfig.
 - Deploy a permanent, Tailscale-only Headlamp with scoped RBAC.
 - Verify Headlamp is reachable from an authorized tailnet client and
   unreachable from the public Internet.
 
-See [Private cluster administration](administration.md).
+See [Private cluster administration](501-administration.md).
 
-## Phase 5: Automated maintenance
+## Phase 7: Automated maintenance
 
 - Confirm Ubuntu unattended-upgrades installs security updates and reboots
   only in the documented maintenance window.
@@ -69,16 +95,16 @@ See [Private cluster administration](administration.md).
   the stable channel with concurrency one.
 - Document Plan/Job monitoring, verification, and uncordon recovery.
 
-See [Automated maintenance](maintenance.md).
+See [Automated maintenance](601-maintenance.md).
 
-## Phase 6: Portfolio workload handoff
+## Phase 8: Portfolio workload handoff
 
 - Document the namespace, resource, secret, ingress, and authentication
   checklist the Python portfolio project must satisfy.
 - Record the memory, disk, retention, and concurrency checkpoints that
   trigger resizing the initial 4 GB Linode.
 
-See [Portfolio workload handoff](workload-handoff.md).
+See [Portfolio workload handoff](701-workload-handoff.md).
 
 ## Future phases
 

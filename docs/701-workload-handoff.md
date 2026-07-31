@@ -1,12 +1,12 @@
 # Portfolio Workload Handoff
 
-Reviewed: 2026-07-27
+Reviewed: 2026-07-30
 
 This document is the contract between this platform and the independently
 owned Python portfolio project. It defines what the platform provides and
 what every consuming project must supply — it does not deploy any
 application, database, or observability workload itself. See [Architecture
-and responsibilities](architecture.md) for how this fits the platform's
+and responsibilities](101-architecture.md) for how this fits the platform's
 layer boundaries.
 
 ## 7.1 Ownership boundary
@@ -20,10 +20,10 @@ The Python portfolio project owns, versions, and deploys:
 - Prometheus and Grafana.
 
 This repository owns the host, K3s installation, namespace/RBAC/quota
-foundations ([Single-node K3s setup](k3s-setup.md#44-bounded-multi-project-tenancy-foundations)),
+foundations ([Single-node K3s setup](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations)),
 private administration ([Private cluster
-administration](administration.md)), and automated platform maintenance
-([Automated maintenance](maintenance.md)). It never selects a version for,
+administration](501-administration.md)), and automated platform maintenance
+([Automated maintenance](601-maintenance.md)). It never selects a version for,
 or deploys, any of the workloads listed above. When this change is
 implemented and verified, no portfolio application or database exists on
 the cluster — only the platform foundation does.
@@ -43,7 +43,7 @@ specific risk this rule avoids — see the design decision in the change's
 
 Before a project namespace goes live, it must satisfy every item below.
 This platform's namespace/RBAC scaffolding
-([Single-node K3s setup](k3s-setup.md#44-bounded-multi-project-tenancy-foundations))
+([Single-node K3s setup](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations))
 provides the mechanism; the owning project provides the values.
 
 - [ ] **Namespace ownership**: deploys only into its own `project-<name>`
@@ -55,7 +55,7 @@ provides the mechanism; the owning project provides the values.
 - [ ] **Resource bounds**: every container declares CPU/memory `requests`
       and `limits` that fit within the namespace's `LimitRange` and
       `ResourceQuota` ([Single-node K3s
-      setup](k3s-setup.md#44-bounded-multi-project-tenancy-foundations)),
+      setup](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations)),
       or the quota is deliberately raised and justified against
       [7.5](#75-resize-checkpoints).
 - [ ] **Secret handling**: all credentials (database passwords, API keys,
@@ -65,10 +65,10 @@ provides the mechanism; the owning project provides the values.
       information](secrets.md).
 - [ ] **Ingress classification**: any public HTTP(S) route is declared
       through Traefik using the Cloudflare Origin CA Secret from [Single-node
-      K3s setup](k3s-setup.md#origin-tls-for-public-ingress) — never a
+      K3s setup](401-k3s-setup.md#origin-tls-for-public-ingress) — never a
       NodePort or a route that bypasses Cloudflare. Any administrative or
       debug UI follows the private-only pattern in [Private cluster
-      administration](administration.md) instead of public ingress.
+      administration](501-administration.md) instead of public ingress.
 - [ ] **Authentication**: any publicly reachable endpoint enforces
       authentication appropriate to its exposure — see
       [7.4](#74-google-login-and-usage-bounds) for the public Python
@@ -103,8 +103,8 @@ platform provides.
 The initial Linode plan is 4 GB. Treat any of the following, observed
 consistently rather than as a single spike, as a signal to resize (Linode
 Cloud Manager resize, a brief-downtime, human-triggered operation — see
-[Linode and Cloudflare
-foundation](linode-cloudflare.md#21-linode-prerequisites)):
+[Linode
+foundation](201-linode-foundation.md#1-linode-prerequisites)):
 
 - **Memory**: node memory utilization (`kubectl top node`, or Prometheus
   once the Python project deploys it) sustained above roughly 80% outside
@@ -128,11 +128,11 @@ notes outside Git; this repository does not track live capacity metrics.
 
 This platform provides no high availability, no formal recovery objective,
 no external object storage, and no off-site backup in this phase — see
-[Single-node K3s setup](k3s-setup.md#46-service-inspection-recreation-and-limitations)
+[Single-node K3s setup](401-k3s-setup.md#46-service-inspection-recreation-and-limitations)
 for the underlying single-node, unbacked-SQLite limitation. If the VPS is
 rebuilt, this repository's documentation
-([Linode and Cloudflare foundation](linode-cloudflare.md) through
-[Automated maintenance](maintenance.md)) is sufficient to reconstruct the
+([Linode foundation](201-linode-foundation.md) through
+[Automated maintenance](601-maintenance.md)) is sufficient to reconstruct the
 **platform** — the host, K3s, administration, and maintenance layers.
 Reconstructing the platform does not recover **workload** data (application
 databases, Kestra execution history, Prometheus metrics, or anything else

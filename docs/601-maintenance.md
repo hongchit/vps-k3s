@@ -1,17 +1,17 @@
 # Automated Maintenance
 
-Reviewed: 2026-07-27
+Reviewed: 2026-07-30
 
 This phase automates the two maintenance paths the design accepts as safe to
 run unattended — Ubuntu security updates and K3s stable-channel upgrades —
 while keeping Headlamp and portfolio workloads on explicit, human-reviewed
-versions. See [Architecture and responsibilities](architecture.md) for the
+versions. See [Architecture and responsibilities](101-architecture.md) for the
 maintenance-window placeholder referenced throughout, which the operator
 replaces with a real UTC window outside Git.
 
 ## 6.1 Ubuntu unattended security updates
 
-[Ubuntu and Tailscale baseline](hardening.md#35-apparmor-logging-and-updates)
+[Hardening, part 2](303-hardening-baseline.md#1-apparmor-logging-and-updates)
 installs `unattended-upgrades`. Configure it in
 `/etc/apt/apt.conf.d/50unattended-upgrades`:
 
@@ -106,7 +106,7 @@ spec:
 - `concurrency: 1` and `cordon: true` are required even for a single node:
   cordoning prevents new Pods from scheduling onto the node mid-upgrade.
 - `channel: .../stable` matches the initial version selection in [Single-node
-  K3s setup](k3s-setup.md#41-selecting-the-initial-k3s-release) so the first
+  K3s setup](401-k3s-setup.md#41-selecting-the-initial-k3s-release) so the first
   automated upgrade is a normal one-minor-version step, not a large jump.
 - The `window` fields are a placeholder pattern; `system-upgrade-controller`
   does not natively enforce a time window on `Plan` resources in the same way
@@ -128,7 +128,7 @@ sudo k3s kubectl logs -n system-upgrade -l upgrade.cattle.io/plan=k3s-server --t
 ```
 
 **Post-upgrade verification** (repeat the checks from [Single-node K3s
-setup](k3s-setup.md#43-verification)):
+setup](401-k3s-setup.md#43-verification)):
 
 ```bash
 sudo k3s kubectl get nodes -o wide          # confirm Ready and the new version
@@ -167,9 +167,9 @@ a broken node just resumes scheduling workloads onto it.
 `system-upgrade-controller` upgrades **only** the K3s binary and its bundled
 components (Traefik, CoreDNS, etc., as pinned by that K3s release) — it does
 not touch application workloads. Headlamp
-([5.2](administration.md#52-headlamp-deployment)) and every portfolio Helm
+([5.2](501-administration.md#52-headlamp-deployment)) and every portfolio Helm
 release or container image
-([Portfolio workload handoff](workload-handoff.md)) use explicit, pinned
+([Portfolio workload handoff](701-workload-handoff.md)) use explicit, pinned
 versions supplied by their owning guidance or project. No automatic
 newest-image controller (e.g., Keel, Flux image-automation) is installed by
 this platform; upgrading Headlamp or a portfolio workload is always a

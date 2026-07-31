@@ -1,16 +1,18 @@
 # Single-Node K3s Setup
 
-Reviewed: 2026-07-27
+Reviewed: 2026-07-30
 
-This phase installs one K3s server on the hardened host from [Ubuntu and
-Tailscale baseline](hardening.md). The architecture is one Ubuntu 26.04 LTS
-node running the K3s control plane, agent, and embedded SQLite datastore —
-intended for disposable portfolio demonstrations, not high availability. See
-[Architecture and responsibilities](architecture.md) for how this layer
-relates to administration ([Private cluster
-administration](administration.md)), upgrades ([Automated
-maintenance](maintenance.md)), and workloads ([Portfolio workload
-handoff](workload-handoff.md)).
+This phase installs one K3s server on the hardened host from [Hardening,
+part 1](301-hardening-bootstrap.md) (and, for the AppArmor/logging/updates
+baseline, [Hardening, part 2](303-hardening-baseline.md)). The architecture
+is one Ubuntu 26.04 LTS node running the K3s control plane, agent, and
+embedded SQLite datastore — intended for disposable portfolio
+demonstrations, not high availability. See [Architecture and
+responsibilities](101-architecture.md) for how this layer relates to
+administration ([Private cluster
+administration](501-administration.md)), upgrades ([Automated
+maintenance](601-maintenance.md)), and workloads ([Portfolio workload
+handoff](701-workload-handoff.md)).
 
 All installation commands are run by a human operator over SSH (via
 Tailscale); no repository script performs any of this.
@@ -20,7 +22,7 @@ Tailscale); no repository script performs any of this.
 Choose an explicit K3s version from the [release
 list](https://github.com/k3s-io/k3s/releases) rather than an unpinned
 "latest" install. Prefer the most recent version on the **stable** channel
-at review time, since [Automated maintenance](maintenance.md) later
+at review time, since [Automated maintenance](601-maintenance.md) later
 configures the system-upgrade-controller to track that same channel — using
 stable for both the initial install and subsequent upgrades avoids an
 immediate version-skew jump.
@@ -65,10 +67,10 @@ deployment; a generic example version is fine for documentation purposes).
 
 3. K3s installs and starts as the `k3s` systemd service, binding the
    Kubernetes API to all interfaces on TCP 6443. Public reachability is
-   prevented by the host firewall from [Ubuntu and Tailscale
-   baseline](hardening.md#34-host-firewall), which allows 6443 only on
-   `tailscale0`, and by the Linode Cloud Firewall from [Linode and
-   Cloudflare foundation](linode-cloudflare.md#22-default-deny-linode-cloud-firewall),
+   prevented by the host firewall from [Hardening, part
+   1](301-hardening-bootstrap.md#4-host-firewall), which allows 6443 only on
+   `tailscale0`, and by the Linode Cloud Firewall from [Linode
+   foundation](201-linode-foundation.md#2-default-deny-linode-cloud-firewall),
    which never opens 6443 at all.
 
 ## 4.3 Verification
@@ -99,8 +101,8 @@ Confirm:
   sudo k3s kubectl get nodes
   ```
 
-- **API exposure**: repeat the negative checks from [Linode and Cloudflare
-  foundation](linode-cloudflare.md#24-verifying-the-edge-boundary) — TCP
+- **API exposure**: repeat the negative checks from [Cloudflare
+  edge](302-cloudflare-edge.md#3-verifying-the-edge-boundary) — TCP
   6443 must not be reachable from outside the tailnet.
 - **Secret encryption**:
 
@@ -115,8 +117,8 @@ Confirm:
 ## Origin TLS for public ingress
 
 Once the cluster is verified, inject the Cloudflare Origin CA certificate
-created in [Linode and Cloudflare
-foundation](linode-cloudflare.md#23-cloudflare-dns-and-origin-ca) as a
+created in [Cloudflare
+edge](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca) as a
 Kubernetes Secret, typed for Traefik's default TLS store. Run this directly
 on the host so the private key never touches a file tracked by Git or a
 shell history entry with an unmasked path:
@@ -131,7 +133,7 @@ sudo k3s kubectl create secret tls cloudflare-origin-cert \
 
 Reference `edge/cloudflare-origin-cert` from each portfolio project's
 `IngressRoute`/`Ingress` TLS configuration (documented per-project in
-[Portfolio workload handoff](workload-handoff.md)); this repository does not
+[Portfolio workload handoff](701-workload-handoff.md)); this repository does not
 define application-specific ingress objects.
 
 ## 4.4 Bounded multi-project tenancy foundations
@@ -211,14 +213,14 @@ spec:
 The quota values above are conservative starting points for a 4 GB host
 running multiple projects simultaneously; a project needing more must
 justify it against the checkpoints in [Portfolio workload
-handoff](workload-handoff.md#75-resize-checkpoints).
+handoff](701-workload-handoff.md#75-resize-checkpoints).
 
 ## 4.5 Kubeconfig and token handling
 
 - K3s writes the admin kubeconfig to `/etc/rancher/k3s/k3s.yaml` with mode
   `0600` (enforced by `write-kubeconfig-mode` in [4.2](#42-installation)).
 - Retrieve it for local `kubectl`/k9s use (see [Private cluster
-  administration](administration.md#54-kubectl-and-k9s)) over Tailscale
+  administration](501-administration.md#54-kubectl-and-k9s)) over Tailscale
   only:
 
   ```bash
@@ -257,9 +259,9 @@ sudo /usr/local/bin/k3s-uninstall.sh
 
 Recreation follows [4.1](#41-selecting-the-initial-k3s-release) through
 [4.5](#45-kubeconfig-and-token-handling) again from a clean host, or from a
-freshly rebuilt Linode per the migration guidance in [Linode and Cloudflare
-foundation](linode-cloudflare.md). Because configuration is captured in this
-documentation and `/etc/rancher/k3s/config.yaml`, the **cluster** is
+freshly rebuilt Linode per the migration guidance starting at [Linode
+foundation](201-linode-foundation.md). Because configuration is captured in
+this documentation and `/etc/rancher/k3s/config.yaml`, the **cluster** is
 deterministically reconstructable.
 
 **Limitations — explicitly not claimed**: this platform uses a single node
@@ -267,7 +269,7 @@ with an embedded, unbacked SQLite datastore. There is no etcd, no external
 datastore, no automated snapshotting, and no off-site backup in this phase.
 **Recreating the cluster does not recover workload data** (persistent
 volumes, PostgreSQL contents, or anything else state-bearing) — see
-[Portfolio workload handoff](workload-handoff.md#initial-platform-assumes-disposable-workload-state)
+[Portfolio workload handoff](701-workload-handoff.md#initial-platform-assumes-disposable-workload-state)
 for the explicit disposable-state boundary. If durable recovery is ever
 required, it is a distinct future proposal (external datastore, backup
 tooling, or object storage), not an assumption of this platform.

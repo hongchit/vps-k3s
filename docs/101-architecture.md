@@ -1,6 +1,6 @@
 # Architecture and Responsibilities
 
-Reviewed: 2026-07-27
+Reviewed: 2026-07-30
 
 This platform turns one Ubuntu Server 26.04 LTS Linode, sized initially at
 4 GB, into a deliberately simple single-node K3s host for disposable
@@ -16,11 +16,23 @@ layer's remote actions.
 
 | Layer | Owns | Guidance |
 | --- | --- | --- |
-| Provider and edge | Linode account, Linode Cloud Firewall, Cloudflare DNS and Origin CA | [Linode and Cloudflare foundation](linode-cloudflare.md) |
-| Host | Ubuntu bootstrap, operator account, Tailscale, host firewall, AppArmor, logging, unattended updates | [Ubuntu and Tailscale baseline](hardening.md) |
-| Cluster | K3s installation, Secret encryption, namespaces/RBAC/quotas, K3s upgrades | [Single-node K3s setup](k3s-setup.md), [Automated maintenance](maintenance.md) |
-| Administration | kubectl, k9s, private Headlamp | [Private cluster administration](administration.md) |
-| Workload | Python application, PostgreSQL/pgvector, Kestra, Prometheus, Grafana | [Portfolio workload handoff](workload-handoff.md) (contract only; deployment lives in the Python project) |
+| Provider and edge | Linode account, Linode Cloud Firewall, Cloudflare DNS and Origin CA | [Linode foundation](201-linode-foundation.md), [Cloudflare edge](302-cloudflare-edge.md) |
+| Host | Ubuntu bootstrap, operator account, Tailscale, host firewall, AppArmor, logging, unattended updates | [Hardening, part 1: Lish bootstrap and Tailscale](301-hardening-bootstrap.md), [Hardening, part 2: baseline services](303-hardening-baseline.md) |
+| Cluster | K3s installation, Secret encryption, namespaces/RBAC/quotas, K3s upgrades | [Single-node K3s setup](401-k3s-setup.md), [Automated maintenance](601-maintenance.md) |
+| Administration | kubectl, k9s, private Headlamp | [Private cluster administration](501-administration.md) |
+| Workload | Python application, PostgreSQL/pgvector, Kestra, Prometheus, Grafana | [Portfolio workload handoff](701-workload-handoff.md) (contract only; deployment lives in the Python project) |
+
+Every `docs/*.md` file is prefixed with the hundreds-group of the layer it
+belongs to and a run-order sequence within that group (`1xx` overview, `2xx`
+provider foundation, `3xx` host, `4xx` cluster, `5xx` administration, `6xx`
+maintenance, `7xx` workload, `8xx` references) — reading the files in
+ascending numeric order is the operator's run order. The host layer's `3xx`
+files are split around the provider/edge layer's `302` file because
+Cloudflare edge configuration is deliberately sequenced *after* the first
+half of host hardening (Lish bootstrap through Tailscale verification and
+SSH restriction) and *before* the second half (AppArmor, logging, updates) —
+see [Hardening, part 1](301-hardening-bootstrap.md) for why. `roadmap.md`
+and `secrets.md` are cross-cutting and stay unprefixed.
 
 This project stops at the workload handoff. It never deploys the Python
 application, its database, or its observability stack.
@@ -54,7 +66,7 @@ This platform intentionally excludes:
 - Off-site backup automation or formal disaster-recovery objectives.
 - Deployment of the Python portfolio application, PostgreSQL/pgvector,
   Kestra, Prometheus, or Grafana — see
-  [Portfolio workload handoff](workload-handoff.md).
+  [Portfolio workload handoff](701-workload-handoff.md).
 
 ## Execution boundary
 

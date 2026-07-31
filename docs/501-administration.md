@@ -1,11 +1,11 @@
 # Private Cluster Administration
 
-Reviewed: 2026-07-27
+Reviewed: 2026-07-30
 
 This phase adds least-privilege administration for the cluster from
-[Single-node K3s setup](k3s-setup.md): kubectl and k9s from an authorized
+[Single-node K3s setup](401-k3s-setup.md): kubectl and k9s from an authorized
 operator device, and a permanent Headlamp web UI reachable only over
-Tailscale. See [Architecture and responsibilities](architecture.md) for how
+Tailscale. See [Architecture and responsibilities](101-architecture.md) for how
 this fits the trust boundary. All installation commands are run by a human
 operator; no repository script performs any of this.
 
@@ -22,7 +22,7 @@ privileged components":
    `tailscale serve` to publish a `kubectl port-forward` (or `kubectl
    proxy`) target running as a systemd unit on the host. Adds no Kubernetes
    controller or extra credentials beyond the Tailscale node already
-   installed in [Ubuntu and Tailscale baseline](hardening.md); the Service
+   installed in [Hardening, part 1](301-hardening-bootstrap.md); the Service
    stays `ClusterIP`.
 2. **A node-local endpoint** (e.g., a `hostPort` bound to `127.0.0.1`)
    protected by the host firewall and Tailscale policy. Rejected here
@@ -98,7 +98,7 @@ roleRef:
 
 Grant broader edit permissions per-namespace only as each portfolio project
 is onboarded, following the checklist in [Portfolio workload
-handoff](workload-handoff.md).
+handoff](701-workload-handoff.md).
 
 Confirm the Service is `ClusterIP`:
 
@@ -140,8 +140,9 @@ sudo tailscale serve --bg --https=443 http://127.0.0.1:8080
 ```
 
 This creates no public listener: `tailscale serve` binds only to the
-tailnet interface, matching the directional ACL grant from [Ubuntu and
-Tailscale baseline](hardening.md#33-tailscale-installation-and-access-policy)
+tailnet interface, matching the directional ACL grant from [Hardening, part
+1: Tailscale installation and access
+policy](301-hardening-bootstrap.md#2-tailscale-installation-and-access-policy)
 which already permits `tag:operator` to reach the VPS on the Headlamp port.
 
 ## 5.3 Verification
@@ -172,7 +173,7 @@ public interface at all.
 
 Install both on the operator's own device (not the VPS) and point them at
 the kubeconfig retrieved in [Single-node K3s
-setup](k3s-setup.md#45-kubeconfig-and-token-handling):
+setup](401-k3s-setup.md#45-kubeconfig-and-token-handling):
 
 ```bash
 export KUBECONFIG=~/.kube/vps-k3s.yaml
@@ -192,8 +193,8 @@ dependency for cluster recovery. If it is unreachable:
 
 1. **kubectl/k9s** (5.4) work independently of Headlamp — use them for any
    inspection or remediation Headlamp would otherwise provide.
-2. **SSH over Tailscale** (established in [Ubuntu and Tailscale
-   baseline](hardening.md)) reaches the host directly.
+2. **SSH over Tailscale** (established in [Hardening, part
+   1](301-hardening-bootstrap.md)) reaches the host directly.
 3. **systemd** on the host diagnoses the failure directly:
 
    ```bash
@@ -204,8 +205,8 @@ dependency for cluster recovery. If it is unreachable:
    sudo k3s kubectl logs -n admin deploy/headlamp
    ```
 
-4. **Provider console** (Lish/Glish, verified in [Linode and Cloudflare
-   foundation](linode-cloudflare.md#21-linode-prerequisites)) remains the
+4. **Provider console** (Lish/Glish, verified in [Linode
+   foundation](201-linode-foundation.md#1-linode-prerequisites)) remains the
    final fallback if Tailscale itself is degraded.
 
 Restart the affected component (`systemctl restart
