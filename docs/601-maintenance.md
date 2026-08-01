@@ -21,8 +21,9 @@ Unattended-Upgrade::Allowed-Origins {
 };
 Unattended-Upgrade::Remove-Unused-Dependencies "true";
 Unattended-Upgrade::Automatic-Reboot "true";
-Unattended-Upgrade::Automatic-Reboot-Time "<MAINTENANCE_WINDOW_UTC_HHMM>";
+Unattended-Upgrade::Automatic-Reboot-Time "<MAINTENANCE_WINDOW_HHMM>";
 ```
+* Time follows server Timezone. e.g. "03:30" for local time
 
 Only the `-security` origin is enabled — no `-updates` or `-backports`
 origin — so this stays within security patching and never performs a

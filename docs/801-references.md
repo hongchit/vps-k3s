@@ -55,6 +55,13 @@ Reviewed: 2026-07-27
 - [Access control list grants](https://tailscale.com/kb/1337/acl-syntax)
 - [Tailscale Serve](https://tailscale.com/kb/1312/serve)
 
+## Helm
+
+Reviewed: 2026-08-01
+
+- [Helm installation](https://helm.sh/docs/intro/install/)
+- [Helm APT package repository](https://packages.buildkite.com/helm-linux/helm-debian)
+
 ## Headlamp and k9s
 
 Reviewed: 2026-07-27

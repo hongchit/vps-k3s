@@ -1,4 +1,6 @@
 date,tool,project_area,session,model,input_tokens,cached_input_tokens,output_tokens,cached_output_tokens,measurement,notes
+2026-07-30,Claude Code,Stage 0,openspec propose + apply sync-cloudflare-ips-ufw; document-helm-cli-install; document-headlamp-rbac-and-access; document-tailscale-apt-install; document-project-deployment-procedure,claude-haiku-4-5,67100,0,3100,0,actual,"/usage at session end; cost $0.0825"
+2026-07-30,Claude Code,Stage 0,openspec propose + apply sync-cloudflare-ips-ufw; document-helm-cli-install; document-headlamp-rbac-and-access; document-tailscale-apt-install; document-project-deployment-procedure,claude-sonnet-5,6000,45600000,196000,436500,actual,"/usage at session end; cache write 436500 tokens; cost $19.23"
 2026-07-29,Claude Code,Stage 0,openspec propose + apply revise-bootstrap-workflow,claude-sonnet-5,2300,24400000,107300,450800,actual,"/usage at session end; cache write 450800 tokens; cost $11.64"
 2026-07-27,Claude Code,Stage 0,statusline setup + openspec apply establish-single-node-k3s-platform,claude-sonnet-5,2000,7100000,73500,138900,actual,"/usage at session end; cache write 138900 tokens; cost $4.05"
 2026-07-26,Codex CLI,Stage 0,explore project specifications,gpt-5.6,2110000,0,18800,0,actual,/status at session end

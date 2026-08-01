@@ -124,6 +124,68 @@ foundation](201-linode-foundation.md#1-linode-prerequisites)):
 Record the specific resize trigger and new plan size in the operator's own
 notes outside Git; this repository does not track live capacity metrics.
 
+## 7.6 Deploying a workload into a provisioned namespace
+
+This section documents the generic, human-run procedure for deploying a
+project's workload once its namespace foundation exists — it is guidance
+for the operator or project maintainer to follow themselves. **No script
+or automation in this repository performs any step of it**, consistent
+with every other remote-action section in this documentation set.
+
+**Prerequisite**: the project's namespace/RBAC/quota foundation from
+[Single-node K3s setup
+§4.4](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations) is
+applied and verified. For any workload that needs a public HTTPS route,
+the Cloudflare Origin CA Secret from [Single-node K3s setup: Origin TLS for
+public ingress](401-k3s-setup.md#origin-tls-for-public-ingress) also
+exists.
+
+**What a project typically supplies**: the common object kinds are a
+`Deployment` or `StatefulSet`, a `Service`, an `Ingress`/`IngressRoute`
+(referencing the `edge/cloudflare-origin-cert` Secret for TLS on any public
+route), `Secret`s created out-of-band and never committed (see [Secrets and
+private information](secrets.md)), and, if the workload is stateful, a
+`PersistentVolumeClaim`. These are the common shapes, not a requirement —
+a workload may need a different combination (e.g. a `StatefulSet` instead
+of a `Deployment`, or multiple `Service`s). This section does not show
+example manifest content: what these objects contain is the consuming
+project's own design, per [7.1](#71-ownership-boundary).
+
+**Where this configuration lives**: the consuming project's own
+repository. This repository holds no workload manifests, Helm charts, or
+`values.yaml` for any specific project, before or after this section.
+
+**Applying it**, scoped to the project's own namespace, using access
+already established in [Private cluster
+administration](501-administration.md) (`kubectl`/k9s per
+[5.4](501-administration.md#54-kubectl-and-k9s), or Headlamp):
+
+```bash
+kubectl apply -f <project-manifest-dir>/ -n project-<PROJECT_NAME>
+```
+
+or, for a Helm-based project:
+
+```bash
+helm install <release-name> <chart> --namespace project-<PROJECT_NAME>
+helm upgrade <release-name> <chart> --namespace project-<PROJECT_NAME>
+```
+
+**Verifying it deployed**:
+
+```bash
+kubectl rollout status deployment/<name> -n project-<PROJECT_NAME>
+kubectl get pods -n project-<PROJECT_NAME>
+```
+
+Confirming rollout completion and pod readiness here is what satisfies
+[7.3](#73-consuming-project-checklist)'s "Verification" checklist item.
+
+Container images, Helm charts, database engines, and their versions are
+never specified by this section or this repository — they remain the
+consuming project's own decisions per [7.1](#71-ownership-boundary). This
+section names object kinds and platform-provided references only.
+
 ## Initial platform assumes disposable workload state
 
 This platform provides no high availability, no formal recovery objective,

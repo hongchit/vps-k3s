@@ -1,0 +1,183 @@
+## ADDED Requirements
+
+### Requirement: Host firewall is the enforcement point for Cloudflare-only web traffic
+The host `ufw` firewall SHALL be the enforcement point that restricts
+inbound traffic on each configured public web port (`443/tcp` by default,
+and `80/tcp` when the operator has enabled it) to Cloudflare's current
+published IPv4 and IPv6 ranges, for both address families. The Linode Cloud
+Firewall's rule(s) for those ports SHALL NOT be relied upon to restrict the
+source of inbound web traffic; it SHALL remain default-deny for every other
+port. Ports not explicitly configured for Cloudflare-restricted exposure
+(including SSH `22/tcp` and the Kubernetes API `6443/tcp`, which stay
+`tailscale0`-scoped) SHALL NOT be affected by this enforcement.
+
+#### Scenario: Direct-origin request outside Cloudflare's ranges is rejected
+- **WHEN** a client outside Cloudflare's published IP ranges sends a
+  request directly to the origin's public IPv4 or IPv6 address on a
+  configured port (e.g. `443`, or `80` if enabled)
+- **THEN** the host firewall drops or refuses the connection before it
+  reaches Traefik
+
+#### Scenario: Cloudflare-proxied request is accepted
+- **WHEN** a client request is proxied through Cloudflare and arrives at the
+  origin from a current Cloudflare published range on a configured port
+- **THEN** the host firewall permits the connection through to Traefik on
+  that port
+
+#### Scenario: Provider firewall no longer restricts configured ports by source
+- **WHEN** an operator inspects the Linode Cloud Firewall's inbound rules
+  after this change is applied
+- **THEN** each rule for a configured public web port shows an unrestricted
+  source (`0.0.0.0/0`/`::/0`) and every other port remains denied by the
+  firewall's default-deny inbound policy
+
+#### Scenario: Tailscale access bypasses Cloudflare restriction entirely
+- **WHEN** an operator device connects to the host over Tailscale on
+  `22/tcp` (SSH) or `6443/tcp` (Kubernetes API)
+- **THEN** the connection succeeds regardless of whether the source is a
+  Cloudflare range, because those ports are reachable only on the
+  `tailscale0` interface and are never subject to the Cloudflare-range
+  restriction this capability manages
+
+### Requirement: Automated Cloudflare range refresh
+A host-resident script SHALL fetch Cloudflare's current published IPv4 and
+IPv6 ranges from Cloudflare's plain-text IP-range endpoints and update the
+`ufw` rule set to match, without requiring any stored cloud-provider API
+credential on the host.
+
+#### Scenario: Successful scheduled refresh
+- **WHEN** the refresh script runs and successfully fetches both the IPv4
+  and IPv6 range lists
+- **THEN** it replaces the host's Cloudflare-sourced `443/tcp` allow rules
+  with the freshly fetched ranges and exits successfully
+
+#### Scenario: Refresh runs without a stored provider credential
+- **WHEN** the refresh script executes on the host
+- **THEN** it completes without reading or requiring any Linode (or other
+  cloud provider) API token, consistent with this project's policy of
+  keeping provider credentials outside the host
+
+### Requirement: Idempotent, scoped rule replacement
+The refresh script SHALL only add, remove, or modify the `ufw` rules it
+previously created for Cloudflare-sourced access on the configured ports,
+identified by a fixed, consistent rule comment/tag that is independent of
+which ports are currently configured. It SHALL NOT modify, remove, or
+otherwise affect unrelated `ufw` rules, including the `tailscale0`-scoped
+SSH (`22/tcp`) and Kubernetes API (`6443/tcp`) rules, or `ufw`'s default
+policies.
+
+#### Scenario: Re-running the refresh with an unchanged range list is a no-op
+- **WHEN** the refresh script runs twice in a row and Cloudflare's published
+  ranges and configured ports have not changed between runs
+- **THEN** the resulting `ufw` rule set for the configured ports is
+  identical after both runs, and no duplicate rules are created
+
+#### Scenario: Unrelated rules are untouched
+- **WHEN** the refresh script runs and successfully updates the
+  Cloudflare-sourced rules for the configured ports
+- **THEN** the `tailscale0`-scoped `22/tcp` and `6443/tcp` allow rules are
+  present and unchanged before and after the run
+
+### Requirement: Fail-safe behavior on fetch or validation failure
+If the refresh script cannot fetch Cloudflare's published ranges, or the
+fetched data fails validation (empty response, or any line that is not a
+well-formed IPv4 or IPv6 CIDR), the script SHALL exit with a non-zero
+status, SHALL leave the existing `ufw` rule set unmodified, and SHALL NOT
+open any configured port to all sources or remove the existing
+Cloudflare-sourced allow rules.
+
+#### Scenario: Cloudflare's IP-range endpoint is unreachable
+- **WHEN** the refresh script cannot reach Cloudflare's IP-range endpoints
+  (network failure, non-2xx response, or timeout)
+- **THEN** the script exits non-zero, logs the failure, and the host's
+  previously-applied `ufw` rules for the configured ports remain exactly as
+  they were before the run
+
+#### Scenario: Fetched data fails validation
+- **WHEN** the refresh script receives a response that is empty or contains
+  a line that does not match a valid IPv4 or IPv6 CIDR
+- **THEN** the script exits non-zero, logs the validation failure, and does
+  not apply any change to the `ufw` rule set
+
+### Requirement: Configurable exposed port set
+The refresh script SHALL manage a configurable set of ports rather than a
+single hardcoded port. The operator SHALL be able to change which ports are
+Cloudflare-restricted by editing one value (a variable, flag, or config
+entry) without modifying the script's logic. The default configuration
+SHALL restrict only `443/tcp`, matching the ports actually exposed at the
+time this capability is introduced.
+
+#### Scenario: Default run manages HTTPS only
+- **WHEN** the refresh script runs with its default port configuration
+- **THEN** it creates or maintains Cloudflare-sourced allow rules for
+  `443/tcp` only, for both IPv4 and IPv6
+
+#### Scenario: Operator enables HTTP alongside HTTPS
+- **WHEN** the operator adds `80` to the script's configured port set and
+  re-runs it
+- **THEN** the script creates Cloudflare-sourced allow rules for `80/tcp`
+  in addition to the existing `443/tcp` rules, without requiring any other
+  change to the script
+
+#### Scenario: Operator disables a previously-enabled port
+- **WHEN** the operator removes `80` from the configured port set and
+  re-runs the script
+- **THEN** the previously-created `80/tcp` Cloudflare-sourced allow rules
+  are removed while the `443/tcp` rules remain in place
+
+### Requirement: No-git deployment
+The refresh script SHALL be deployable to the host as a single
+self-contained file, with no dependency on `git` or a clone of this
+repository being present on the host. Its only runtime dependencies SHALL
+be tools already present on the hardened host (`bash`, `curl`, `ufw`).
+
+#### Scenario: Deployment via copy over the existing administrative path
+- **WHEN** an operator copies the script file to the host using `scp` or
+  `rsync` over the established Tailscale SSH path
+- **THEN** the script installs and runs correctly with no `git` installation
+  or repository clone required on the host
+
+#### Scenario: Deployment via console paste
+- **WHEN** an operator pastes the script's contents into a file on the host
+  through an interactive Tailscale SSH or Lish session (for example via a
+  `tee` heredoc) instead of copying a file
+- **THEN** the resulting installed script is identical in behavior to one
+  deployed by file copy, with no `git` or repository clone required
+
+### Requirement: Unattended scheduled execution
+The refresh script SHALL run automatically on a recurring daily schedule
+via a `systemd` service and timer unit, without requiring manual operator
+invocation, and its outcome SHALL be recorded in the systemd journal.
+
+#### Scenario: Timer triggers the refresh without operator action
+- **WHEN** the `systemd` timer's scheduled interval elapses
+- **THEN** the refresh service unit runs the script automatically, with no
+  human operator initiating the run
+
+#### Scenario: Run outcome is observable after the fact
+- **WHEN** an operator inspects the host after a scheduled run
+- **THEN** `journalctl` for the refresh service unit shows whether the most
+  recent run succeeded or failed, and `systemctl status` for the timer
+  shows the next scheduled run time
+
+### Requirement: Documented verification and recovery
+The host firewall verification and recovery procedure SHALL be documented
+so an operator can confirm the Cloudflare-only restriction is active and can
+recover access if a refresh produces an incorrect rule set, using only
+Tailscale SSH or the provider's out-of-band console — never a public SSH or
+Kubernetes API rule.
+
+#### Scenario: Operator verifies the boundary after setup or a refresh
+- **WHEN** an operator follows the documented verification steps after
+  installing the refresh mechanism or after any scheduled run
+- **THEN** they can confirm, from a network outside the tailnet, that direct
+  origin access on `443` from a non-Cloudflare source fails while
+  Cloudflare-proxied access succeeds, and that `22`/`6443` remain
+  unreachable publicly
+
+#### Scenario: Operator recovers from a bad rule update
+- **WHEN** a refresh (automated or manually triggered) leaves the host with
+  an incorrect `ufw` rule set that breaks public HTTPS access
+- **THEN** the operator can reach the host via Tailscale SSH or the
+  Lish/Glish console and restore a known-good Cloudflare-ranges rule set
+  without needing any public inbound access to the host

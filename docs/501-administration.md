@@ -41,6 +41,55 @@ systemd unit. This keeps Headlamp's Service `ClusterIP`, avoids any new
 Kubernetes controller or credential, and reuses the Tailscale node identity
 already established for SSH and API access.
 
+## Installing the Helm CLI
+
+K3s installs `kubectl` functionality via its own bundled binary (invoked as
+`k3s kubectl`), but does not install Helm — Helm is a separate client tool
+this platform needs before 5.2 can run. Install it from Helm's official APT
+repository, pinned to an explicit version (update the placeholder after
+checking the [Helm install documentation](https://helm.sh/docs/intro/install/)
+for the current release at implementation time):
+
+```bash
+sudo apt-get install curl gpg apt-transport-https --yes
+
+HELM_BUILDKITE_APT_KEY_ID="DDF78C3E6EBB2D2CC223C95C62BA89D07698DBC6"
+curl -fsSL https://packages.buildkite.com/helm-linux/helm-debian/gpgkey > "${TMPDIR:-/tmp}/helm.gpg"
+
+# Verify the key fingerprint before trusting it — abort rather than
+# proceed if it doesn't match, since this key is trusted to install
+# root-privileged software.
+if [ "$(gpg --show-keys --with-colons "${TMPDIR:-/tmp}/helm.gpg" | awk -F: '$1 == "fpr" {print $10}' | head -n 1)" != "${HELM_BUILDKITE_APT_KEY_ID}" ]; then
+  echo "ERROR: unexpected Helm APT key ID — potential key compromise" >&2
+  exit 1
+fi
+
+cat "${TMPDIR:-/tmp}/helm.gpg" | gpg --dearmor | sudo tee /usr/share/keyrings/helm.gpg > /dev/null
+echo "deb [signed-by=/usr/share/keyrings/helm.gpg] https://packages.buildkite.com/helm-linux/helm-debian/any/ any main" |
+  sudo tee /etc/apt/sources.list.d/helm-stable-debian.list
+sudo apt-get update
+
+apt-cache madison helm   # find the exact version string to pin
+sudo apt-get install helm="<HELM_CLI_VERSION>"
+```
+
+Verify the installed version matches what was pinned:
+
+```bash
+helm version --short
+```
+
+**Keeping Helm current**: Helm's APT repository is a third-party source
+outside `unattended-upgrades`' `-security`-only scope
+([601-maintenance.md](601-maintenance.md#61-ubuntu-unattended-security-updates)),
+so it never auto-updates. Check for and apply a new version the same way it
+was installed — deliberately, not automatically:
+
+```bash
+apt-cache madison helm
+sudo apt-get install helm="<new version>"
+```
+
 ## 5.2 Headlamp deployment
 
 Install Headlamp with the official Helm chart, pinned to an explicit chart
@@ -51,25 +100,38 @@ for the current release at implementation time):
 ```bash
 sudo k3s kubectl create namespace admin
 
-helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
-helm repo update
+sudo -H helm repo add headlamp https://kubernetes-sigs.github.io/headlamp/
+sudo -H helm repo update
 
-helm install headlamp headlamp/headlamp \
+sudo -H helm --kubeconfig /etc/rancher/k3s/k3s.yaml install headlamp headlamp/headlamp \
   --namespace admin \
   --version "<HEADLAMP_CHART_VERSION>" \
   --set image.tag="<HEADLAMP_APP_VERSION>" \
   --set service.type=ClusterIP \
   --set serviceAccount.create=true \
-  --set serviceAccount.name=headlamp
+  --set serviceAccount.name=headlamp \
+  --set clusterRoleBinding.create=false
 ```
 
-Scope Headlamp's RBAC to a dedicated `ClusterRole`/`ClusterRoleBinding`
-rather than the chart's default cluster-admin-equivalent binding, covering
-only the resources this platform's administration workflows need (viewing
-nodes/pods/events across namespaces, and edit access within
-`project-*`/`admin`/`edge` namespaces):
+`sudo -H` resets `$HOME` to root's home so Helm can read/write its local
+repo cache — bare `sudo` leaves `$HOME` pointing at the operator's own
+(`700`, operator-owned) home directory, which root can't write into, and
+`helm repo add`/`repo update`/`install` all fail as a result. `--kubeconfig`
+is needed only on `install`, since `repo add`/`repo update` never talk to
+the cluster. `clusterRoleBinding.create=false` disables the chart's own
+default `ClusterRoleBinding` (bound to `cluster-admin`) so the scoped RBAC
+applied next is the *only* binding Headlamp's ServiceAccount has, not an
+addition on top of cluster-admin.
 
-```yaml
+Apply a dedicated `ClusterRole`/`ClusterRoleBinding` scoped to only the
+resources this platform's administration workflows need — cluster-wide
+**read-only** access to view nodes/pods/events/workloads across namespaces.
+This is not edit access: broader, edit-level permissions are granted
+separately, per-namespace, only as each portfolio project is onboarded
+(see below), never by this manifest:
+
+```bash
+sudo k3s kubectl apply -f - <<'EOF'
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -94,11 +156,24 @@ roleRef:
   kind: ClusterRole
   name: headlamp-scoped
   apiGroup: rbac.authorization.k8s.io
+EOF
 ```
 
 Grant broader edit permissions per-namespace only as each portfolio project
 is onboarded, following the checklist in [Portfolio workload
-handoff](701-workload-handoff.md).
+handoff](701-workload-handoff.md) — this is a separate, later step, not
+part of the manifest above.
+
+**Already deployed Headlamp before this fix?** The chart's default
+`cluster-admin`-bound `ClusterRoleBinding` won't disappear on its own —
+find and remove it explicitly, then re-verify only the scoped binding
+remains:
+
+```bash
+sudo k3s kubectl get clusterrolebinding | grep headlamp
+sudo k3s kubectl delete clusterrolebinding <STALE_BINDING_NAME>   # the one that is not headlamp-scoped-binding
+sudo k3s kubectl get clusterrolebinding | grep headlamp   # expect only headlamp-scoped-binding now
+```
 
 Confirm the Service is `ClusterIP`:
 
@@ -145,7 +220,87 @@ tailnet interface, matching the directional ACL grant from [Hardening, part
 policy](301-hardening-bootstrap.md#2-tailscale-installation-and-access-policy)
 which already permits `tag:operator` to reach the VPS on the Headlamp port.
 
+**Two independent access paths, both over the same tailnet grant**:
+kubectl/k9s ([5.4](#54-kubectl-and-k9s)) connect directly to the Kubernetes
+API server on `6443`. A browser reaches Headlamp's UI on `443` via
+`tailscale serve`, set up above. These never overlap: Headlamp's own pod
+talks to the API server in-cluster, through its `ClusterIP` Service and its
+own ServiceAccount token — never through the tailnet's `6443` path at all.
+A client using one path never touches the other.
+
+### Logging into Headlamp
+
+Generate a login token for the `headlamp` ServiceAccount and use it at the
+published tailnet URL:
+
+```bash
+sudo k3s kubectl create token headlamp --namespace admin
+```
+
+Paste the printed token into Headlamp's login screen at
+`https://<VPS_TAILSCALE_MAGICDNS_NAME>/`. The token is short-lived (~1 hour
+by default) — when it expires, re-run this command and log in again. Do not
+replace it with a static, non-expiring credential; regenerating on expiry
+is the intended renewal path.
+
 ## 5.3 Verification
+
+This is the combined checkup for both [K3s setup](401-k3s-setup.md#43-verification)
+and this administration layer — run it after completing 5.1 through
+"Publishing Headlamp over Tailscale" and the login step above. It's one
+pass covering everything, not two separate checkups to remember.
+
+**K3s layer** (from [401-k3s-setup.md
+§4.3](401-k3s-setup.md#43-verification) — already covered if you completed
+that section; re-run it here only if you skipped straight to
+administration): node `Ready`, system pods `Running`, DNS resolves,
+ingress service bound, embedded SQLite datastore, secrets encryption
+enabled.
+
+**RBAC** — confirm the default `cluster-admin` binding is gone and only the
+scoped one remains:
+
+```bash
+sudo k3s kubectl get clusterrolebinding | grep headlamp
+```
+
+Expect exactly one line, referencing `headlamp-scoped-binding` — no binding
+to `cluster-admin`.
+
+Confirm the `headlamp` ServiceAccount can read but cannot write:
+
+```bash
+sudo k3s kubectl auth can-i list pods --as=system:serviceaccount:admin:headlamp -A
+sudo k3s kubectl auth can-i delete deployments --as=system:serviceaccount:admin:headlamp -A
+```
+
+Expect `yes`, then `no`.
+
+**Access-path liveness**:
+
+```bash
+sudo systemctl status headlamp-port-forward.service
+sudo tailscale serve status
+```
+
+Expect `active (running)`, and the `443 -> 127.0.0.1:8080` mapping listed.
+
+**Login** — from an authorized tailnet client, visit
+`https://<VPS_TAILSCALE_MAGICDNS_NAME>/`; expect Headlamp's token-login
+prompt. Paste the token from "Logging into Headlamp" above; expect a
+successful login showing the cluster overview. Try deleting a resource
+from the UI — expect it to be rejected, consistent with the read-only
+`auth can-i` result above.
+
+**Headlamp UI parity** — for each K3s-layer check above that has a visual
+equivalent, confirm Headlamp shows the same thing `kubectl` does (this is a
+trust check on Headlamp itself, not a new fact about the cluster):
+
+| CLI check (401 §4.3) | Headlamp UI view | Expect |
+| --- | --- | --- |
+| `sudo k3s kubectl get nodes -o wide` | Nodes | Same single node, `Ready` |
+| `sudo k3s kubectl get pods --all-namespaces` | Workloads / Pods | CoreDNS, local-path-provisioner, metrics-server, Traefik all `Running`/`Ready` |
+| `sudo k3s kubectl get namespaces` | Namespaces | `kube-system`, `admin`, `edge` (and any provisioned `project-*` namespaces) listed |
 
 **Positive** — from an authorized tailnet client (`tag:operator`):
 
@@ -210,7 +365,8 @@ dependency for cluster recovery. If it is unreachable:
    final fallback if Tailscale itself is degraded.
 
 Restart the affected component (`systemctl restart
-headlamp-port-forward.service`, `helm upgrade`/`rollout restart` for the
-Headlamp Deployment, or `tailscale serve --bg --https=443
+headlamp-port-forward.service`; `sudo -H helm --kubeconfig
+/etc/rancher/k3s/k3s.yaml upgrade`/`sudo k3s kubectl rollout restart` for
+the Headlamp Deployment; or `tailscale serve --bg --https=443
 http://127.0.0.1:8080` to re-apply the serve config) once the root cause is
 identified.

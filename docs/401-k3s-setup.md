@@ -114,6 +114,10 @@ Confirm:
   status is not mid-rotation (`Current Rotation Stage: reencrypt_finished`
   or equivalent completed state on first install).
 
+These checks are the first half of one combined checkup completed in
+[Private cluster administration §5.3](501-administration.md#53-verification),
+once administration (including Headlamp) is also set up.
+
 ## Origin TLS for public ingress
 
 Once the cluster is verified, inject the Cloudflare Origin CA certificate
@@ -214,6 +218,38 @@ The quota values above are conservative starting points for a 4 GB host
 running multiple projects simultaneously; a project needing more must
 justify it against the checkpoints in [Portfolio workload
 handoff](701-workload-handoff.md#75-resize-checkpoints).
+
+Substitute `<PROJECT_NAME>` consistently across all six references above
+(the `Namespace`, and the `namespace:` field on the `ServiceAccount`,
+`Role`, `RoleBinding`, `LimitRange`, and `ResourceQuota`) before applying:
+
+```bash
+sudo k3s kubectl apply -f namespace-template.yaml
+```
+
+Verify every object was created:
+
+```bash
+sudo k3s kubectl get namespace project-<PROJECT_NAME>
+sudo k3s kubectl get sa,role,rolebinding,limitrange,resourcequota -n project-<PROJECT_NAME>
+```
+
+Expect the namespace `Active`, and all five other objects present.
+
+Confirm the RBAC boundary holds in both directions — the project's deployer
+can act within its own namespace, and nowhere else:
+
+```bash
+sudo k3s kubectl auth can-i '*' '*' --as=system:serviceaccount:project-<PROJECT_NAME>:project-<PROJECT_NAME>-deployer -n project-<PROJECT_NAME>
+# expect: yes
+
+sudo k3s kubectl auth can-i '*' '*' --as=system:serviceaccount:project-<PROJECT_NAME>:project-<PROJECT_NAME>-deployer -n admin
+# expect: no
+```
+
+Once the namespace foundation is verified, continue to [Portfolio workload
+handoff §7.6](701-workload-handoff.md#76-deploying-a-workload-into-a-provisioned-namespace)
+to deploy a workload into it.
 
 ## 4.5 Kubeconfig and token handling
 
