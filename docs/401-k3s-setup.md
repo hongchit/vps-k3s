@@ -135,10 +135,14 @@ sudo k3s kubectl create secret tls cloudflare-origin-cert \
   --key=/path/outside/repo/origin-key.pem
 ```
 
-Reference `edge/cloudflare-origin-cert` from each portfolio project's
-`IngressRoute`/`Ingress` TLS configuration (documented per-project in
-[Portfolio workload handoff](701-workload-handoff.md)); this repository does not
-define application-specific ingress objects.
+This Secret lives in the `edge` namespace and is not directly usable by a
+project's own `Ingress`/`IngressRoute` — a Kubernetes `Ingress`'s TLS
+Secret must be in the same namespace as the `Ingress` itself. Each project
+namespace creates its own copy of the same cert/key material as a
+`cloudflare-origin-cert` Secret, documented with the exact command in
+[Portfolio workload handoff
+§7.6](701-workload-handoff.md#76-deploying-a-workload-into-a-provisioned-namespace);
+this repository does not define application-specific ingress objects.
 
 ## 4.4 Bounded multi-project tenancy foundations
 

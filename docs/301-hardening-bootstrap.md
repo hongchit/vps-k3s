@@ -345,11 +345,12 @@ Rules:
   interface. `ufw` applies a rule to both address families by default
   unless an address is specified, so no extra IPv6-specific rule is needed;
   the verification above confirms both variants exist.
-- **HTTPS (443)** is allowed publicly at the host level because the
-  provider firewall already restricts its source to Cloudflare ranges (once
-  [Cloudflare edge](302-cloudflare-edge.md) adds that provider-level rule);
-  the host does not duplicate an IP allowlist that would need independent
-  upkeep, but Traefik itself only serves configured hostnames.
+- **HTTPS (443)** is allowed publicly at the host level as this bootstrap
+  sequence's initial rule, with no source restriction yet. [Automated
+  Cloudflare-only and designated-IP
+  restriction](#automated-cloudflare-only-and-designated-ip-restriction)
+  below replaces this broad rule with a narrow, source-restricted one —
+  install it before considering the host firewall complete.
 - **Do not** open the Flannel VXLAN port (UDP 8472) or any other K3s overlay
   port publicly; K3s's default networking only requires these between
   cluster nodes, and this is a single-node cluster with no other nodes to
@@ -357,6 +358,149 @@ Rules:
 - **Do not** open TCP 6443 or 22 on the public interface under any
   circumstance in the steady state, including temporarily — use Tailscale
   or the provider console instead.
+
+### Automated Cloudflare-only and designated-IP restriction
+
+The `sudo ufw allow 443/tcp` rule above admits any source. This subsection
+installs a host-resident script that narrows `443/tcp` (and any other
+configured port) to Cloudflare's current published IP ranges plus a small,
+operator-maintained allowlist of "designated" static IPs — for example the
+operator's own home/office address, for direct access that bypasses
+Cloudflare's proxy — and keeps that restriction current on an unattended
+daily schedule. This is a human-run installation procedure; no script or
+automation in this repository performs any step of it remotely, consistent
+with every other section in this documentation set. It restricts only the
+host `ufw` firewall — it does not touch, and makes no assumption about,
+the Linode Cloud Firewall.
+
+**1. Deploy the script and its configuration template** to the host, over
+the already-established Tailscale SSH path, with no `git` or repository
+clone required on the host:
+
+```bash
+scp scripts/update-cloudflare-ufw.sh scripts/update-cloudflare-ufw.default.example \
+  <OPERATOR_USER>@<VPS_TAILSCALE_IP_OR_MAGICDNS_NAME>:/tmp/
+```
+
+or, if `scp` isn't convenient (for example, a Lish-only recovery session),
+paste each file's contents directly:
+
+```bash
+sudo tee /usr/local/sbin/update-cloudflare-ufw.sh <<'EOF' >/dev/null
+# ...paste the contents of scripts/update-cloudflare-ufw.sh here...
+EOF
+```
+
+Then, on the host, install the script and create the real configuration
+file from the template (never commit the populated configuration file —
+see [Secrets and private information](secrets.md)):
+
+```bash
+sudo install -m 0755 /tmp/update-cloudflare-ufw.sh /usr/local/sbin/update-cloudflare-ufw.sh
+sudo install -m 0644 /tmp/update-cloudflare-ufw.default.example /etc/default/update-cloudflare-ufw
+sudo "${EDITOR:-nano}" /etc/default/update-cloudflare-ufw   # set PORTS and any DESIGNATED_IPS
+```
+
+To pick up a future change to the script or template, repeat this same
+deployment step and re-run `install`; the systemd units below and the
+configuration file do not need reinstalling unless their own content
+changed.
+
+**2. Install the `systemd` service and timer**:
+
+```bash
+sudo tee /etc/systemd/system/update-cloudflare-ufw.service <<'EOF' >/dev/null
+[Unit]
+Description=Refresh Cloudflare and designated-IP ufw allow rules
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/update-cloudflare-ufw
+ExecStart=/usr/local/sbin/update-cloudflare-ufw.sh
+EOF
+
+sudo tee /etc/systemd/system/update-cloudflare-ufw.timer <<'EOF' >/dev/null
+[Unit]
+Description=Daily refresh of Cloudflare and designated-IP ufw allow rules
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now update-cloudflare-ufw.timer
+```
+
+`EnvironmentFile=-/etc/default/update-cloudflare-ufw` (note the leading
+`-`) means a missing configuration file does not fail the unit — the
+script falls back to `443/tcp` only with no designated IPs. `Persistent=true`
+means a run missed while the host was off still fires shortly after boot,
+matching this host's existing `apt-daily-upgrade.timer` posture.
+
+**3. Seed the first rule set** with an initial manual run, then verify the
+tagged rules are present — at this point they coexist with the original
+broad rule from step 4 above, so public HTTPS access is uninterrupted:
+
+```bash
+sudo /usr/local/sbin/update-cloudflare-ufw.sh
+sudo ufw status numbered
+```
+
+Expect one `ALLOW IN` entry per Cloudflare range (and per configured
+designated IP) on each configured port, each tagged
+`# cloudflare-ufw-sync:cf` or `# cloudflare-ufw-sync:designated` in the
+listing, for both IPv4 and IPv6.
+
+**4. Remove the original unrestricted rule.** Only once step 3's tagged
+rules are confirmed present, find and delete the broad `443/tcp` rule
+added earlier in this section:
+
+```bash
+sudo ufw status numbered   # note the rule number for "443/tcp ALLOW IN Anywhere" (and its (v6) counterpart)
+sudo ufw delete <RULE_NUMBER>
+```
+
+This step cannot be automated by the script itself: the script only ever
+manages rules carrying its own comment tag, and the original rule was
+added by hand with no tag, so recognizing and deleting it would require
+the script to reason about rules it doesn't own. Doing this by hand,
+after the tagged rules already exist, means there is no window where
+`443/tcp` has no matching Cloudflare-sourced allow rule at all.
+
+**5. Re-verify** the full rule set:
+
+```bash
+sudo ufw status verbose
+```
+
+Expect `22/tcp` and `6443/tcp` still restricted to `tailscale0` as before,
+no unrestricted `443/tcp ALLOW IN Anywhere` entry, and the tagged
+Cloudflare/designated-IP rules from step 3 present for every configured
+port. If `80/tcp` was added to `PORTS`, expect the same tagged pattern
+repeated for `80/tcp`.
+
+**Recovery**: if a refresh (automated or manual) leaves the host with an
+incorrect rule set that breaks public HTTPS access:
+
+```bash
+sudo systemctl disable --now update-cloudflare-ufw.timer   # stop further automated runs
+sudo /usr/local/sbin/update-cloudflare-ufw.sh --purge      # remove all cloudflare-ufw-sync-tagged rules
+sudo ufw allow 443/tcp                                     # temporary broad rule to restore access
+```
+
+then diagnose using `journalctl -u update-cloudflare-ufw` (run outcome and
+failure reason) and `systemctl status update-cloudflare-ufw.timer` (next
+scheduled run), fix the underlying issue (for example, a malformed entry
+in `DESIGNATED_IPS`), re-run the script manually, and once its tagged
+rules are confirmed present, remove the temporary broad rule again per
+step 4. This recovery path uses only Tailscale SSH or the Lish/Glish
+console — never a public inbound rule beyond the temporary broad `443/tcp`
+allow used while diagnosing.
 
 There is no temporary Linode Cloud Firewall SSH rule to remove at this
 point — [Linode foundation](201-linode-foundation.md#2-default-deny-linode-cloud-firewall)

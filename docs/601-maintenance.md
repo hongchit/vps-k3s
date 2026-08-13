@@ -9,6 +9,11 @@ versions. See [Architecture and responsibilities](101-architecture.md) for the
 maintenance-window placeholder referenced throughout, which the operator
 replaces with a real UTC window outside Git.
 
+A third unattended `systemd` timer exists on this host — the daily
+Cloudflare/designated-IP `ufw` rule refresh — but it's a host-firewall
+concern, not an update/upgrade path, so it's documented in [Hardening, part
+1 §4](301-hardening-bootstrap.md#4-host-firewall) rather than here.
+
 ## 6.1 Ubuntu unattended security updates
 
 [Hardening, part 2](303-hardening-baseline.md#1-apparmor-logging-and-updates)

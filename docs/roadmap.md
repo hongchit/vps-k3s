@@ -42,6 +42,9 @@ See [Linode foundation](201-linode-foundation.md).
 - Run the access-path checkpoints (Lish, operator account, sudo, Tailscale
   SSH) before applying the host firewall restriction.
 - Configure the host firewall, covering both IPv4 and IPv6.
+- Install the self-updating host firewall script that restricts public web
+  ports to Cloudflare's current ranges plus any operator-designated static
+  IPs, replacing the initial unrestricted bootstrap rule.
 
 See [Hardening, part 1: Lish bootstrap and Tailscale](301-hardening-bootstrap.md).
 

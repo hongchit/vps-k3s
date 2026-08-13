@@ -138,18 +138,46 @@ with every other remote-action section in this documentation set.
 applied and verified. For any workload that needs a public HTTPS route,
 the Cloudflare Origin CA Secret from [Single-node K3s setup: Origin TLS for
 public ingress](401-k3s-setup.md#origin-tls-for-public-ingress) also
-exists.
+exists in the `edge` namespace.
 
 **What a project typically supplies**: the common object kinds are a
 `Deployment` or `StatefulSet`, a `Service`, an `Ingress`/`IngressRoute`
-(referencing the `edge/cloudflare-origin-cert` Secret for TLS on any public
-route), `Secret`s created out-of-band and never committed (see [Secrets and
-private information](secrets.md)), and, if the workload is stateful, a
+(referencing a `cloudflare-origin-cert` TLS Secret **in the project's own
+namespace** — see below — for TLS on any public route), `Secret`s created
+out-of-band and never committed (see [Secrets and private
+information](secrets.md)), and, if the workload is stateful, a
 `PersistentVolumeClaim`. These are the common shapes, not a requirement —
 a workload may need a different combination (e.g. a `StatefulSet` instead
 of a `Deployment`, or multiple `Service`s). This section does not show
 example manifest content: what these objects contain is the consuming
 project's own design, per [7.1](#71-ownership-boundary).
+
+**Copying the Origin CA Secret into the project's namespace**: a
+Kubernetes `Ingress`'s `tls.secretName` must reference a Secret in the
+*same* namespace as the `Ingress` — this platform's default Traefik
+configuration does not resolve a TLS Secret across namespaces. The
+`edge/cloudflare-origin-cert` Secret from [Single-node K3s setup: Origin
+TLS for public ingress](401-k3s-setup.md#origin-tls-for-public-ingress) is
+therefore not directly usable by a project's own `Ingress`; each project
+namespace needs its own copy of the same cert/key material before its
+`Ingress` can reference it:
+
+```bash
+sudo k3s kubectl create secret tls cloudflare-origin-cert \
+  --namespace project-<PROJECT_NAME> \
+  --cert=/path/outside/repo/origin.pem \
+  --key=/path/outside/repo/origin-key.pem
+```
+
+This reuses the same certificate and private key files already downloaded
+once in [Cloudflare edge §1](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca)
+and injected into the `edge` namespace above — it does not create or
+download a new certificate, only a second, namespace-scoped copy of the
+existing one, run directly on the host for the same reason as the original
+Secret (the private key never touches a tracked file or shell history).
+The project's `Ingress`/`IngressRoute` then references `secretName:
+cloudflare-origin-cert` (no `edge/` prefix — it resolves within the
+project's own namespace) instead of the `edge`-namespace Secret.
 
 **Where this configuration lives**: the consuming project's own
 repository. This repository holds no workload manifests, Helm charts, or
@@ -185,6 +213,104 @@ Container images, Helm charts, database engines, and their versions are
 never specified by this section or this repository — they remain the
 consuming project's own decisions per [7.1](#71-ownership-boundary). This
 section names object kinds and platform-provided references only.
+
+To confirm this procedure and the edge boundary work together end to end
+on the platform's real hostname — including the apex specifically — see
+[7.7 Platform readiness smoke test](#77-platform-readiness-smoke-test).
+
+## 7.7 Platform readiness smoke test
+
+This is an optional, human-run drill an operator runs to prove the full
+edge-to-pod path works on the platform's real hostname before handing the
+platform to a real project, or after any platform-layer change that
+touches DNS, TLS, or ingress. **No script or automation in this repository
+performs any step of it, and it runs on demand** — this platform does not
+schedule or continuously monitor it. It applies [7.6](#76-deploying-a-workload-into-a-provisioned-namespace)'s
+own procedure to a throwaway, generic fixture and tears it down
+immediately after.
+
+**Prerequisite**: the platform layers this drill exercises are already
+individually verified — the namespace/RBAC/quota foundation pattern
+([4.4](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations)),
+the Origin CA Secret ([Origin TLS for public
+ingress](401-k3s-setup.md#origin-tls-for-public-ingress)), and Cloudflare
+DNS/firewall ([Cloudflare edge
+§1](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca)).
+
+**1. Confirm the apex is covered by the Origin CA certificate.** A
+wildcard entry (`*.<PORTFOLIO_DOMAIN>`) does **not** cover the bare apex
+(`<PORTFOLIO_DOMAIN>`) — they are separate SAN entries. Check the existing
+certificate's SAN list (Cloudflare dashboard: SSL/TLS → Origin Server → the
+certificate, or the API). If the apex is missing, follow [Cloudflare edge
+§1](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca)'s existing
+certificate creation/reissue steps to add it — this drill does not define
+a separate certificate procedure.
+
+**2. Provision a disposable placeholder namespace**, following
+[4.4](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations)
+exactly, substituting `<PROJECT_NAME>` with a throwaway name such as
+`smoketest`:
+
+```bash
+sudo k3s kubectl apply -f namespace-template.yaml   # <PROJECT_NAME> = smoketest
+```
+
+**3. Deploy a stock, unmodified static-content workload** — no custom
+image, no build step, and no manifest committed to this or any repository,
+just a container that answers HTTP. First, copy the Origin CA cert into
+this namespace too, per [7.6's Origin CA Secret
+step](#76-deploying-a-workload-into-a-provisioned-namespace) — a project's
+`Ingress` cannot reference the `edge`-namespace Secret directly:
+
+```bash
+sudo k3s kubectl create secret tls cloudflare-origin-cert \
+  --namespace project-smoketest \
+  --cert=/path/outside/repo/origin.pem \
+  --key=/path/outside/repo/origin-key.pem
+kubectl create deployment smoketest --image=nginx:alpine -n project-smoketest
+kubectl expose deployment smoketest --port=80 -n project-smoketest
+kubectl create ingress smoketest \
+  --class=traefik \
+  --rule="<PORTFOLIO_DOMAIN>/*=smoketest:80,tls=cloudflare-origin-cert" \
+  -n project-smoketest
+```
+
+Substitute `<PORTFOLIO_DOMAIN>` with the platform's real apex hostname —
+deliberately the apex, not a subdomain, since that's the coverage gap step
+1 checks for.
+
+**4. Verify end to end**, reusing [Cloudflare edge
+§3](302-cloudflare-edge.md#3-verifying-the-edge-boundary)'s existing
+commands with `<PORTFOLIO_DOMAIN>` substituted (Cloudflare-proxied
+resolution, successful HTTPS through Cloudflare, failed direct-origin
+access), plus [7.6](#76-deploying-a-workload-into-a-provisioned-namespace)'s
+rollout and pod-readiness checks:
+
+```bash
+kubectl rollout status deployment/smoketest -n project-smoketest
+kubectl get pods -n project-smoketest
+curl -sSI https://<PORTFOLIO_DOMAIN>/
+```
+
+Expect the rollout to complete, the pod `Running`/`Ready`, and the `curl`
+to return a successful response through Cloudflare — confirming the same
+edge-boundary checks in 302 §3 hold on the apex specifically, not only on
+a subdomain.
+
+**5. Tear down immediately after verification** — this step is required,
+not optional cleanup. The fixture is disposable by design and must not
+linger as a de facto permanent apex site; the platform's eventual real
+portfolio directory is a separate project's own deployment, not this
+drill's output:
+
+```bash
+kubectl delete namespace project-smoketest
+```
+
+Also remove any DNS record added solely for this test. If the apex record
+already existed for another reason (for example, it will host the
+eventual portfolio directory), leave the DNS record itself in place and
+only remove the namespace and workload.
 
 ## Initial platform assumes disposable workload state
 

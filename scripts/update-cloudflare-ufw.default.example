@@ -1,0 +1,21 @@
+# Copy to /etc/default/update-cloudflare-ufw on the host and edit there.
+# Never commit the populated file — real IP addresses stay outside Git
+# (see docs/secrets.md).
+#
+# Sourced by scripts/update-cloudflare-ufw.sh and, via
+# EnvironmentFile=-/etc/default/update-cloudflare-ufw, by the
+# update-cloudflare-ufw.service systemd unit.
+
+# Ports Cloudflare-sourced and designated-IP traffic is allowed on
+# (space-separated). Defaults to 443 only, matching what this platform
+# exposes today; add 80 here (e.g. "443 80") if the operator later enables
+# an HTTP listener.
+PORTS="443"
+
+# Static IPs/CIDRs always allowed on the ports above, independent of
+# Cloudflare's published ranges (space-separated) — for example, the
+# operator's own home/office address, for direct access that bypasses
+# Cloudflare's proxy. Leave empty if not needed. Example below uses an
+# RFC 5737 documentation-range address; replace with a real value.
+DESIGNATED_IPS=""
+# DESIGNATED_IPS="203.0.113.10/32"
