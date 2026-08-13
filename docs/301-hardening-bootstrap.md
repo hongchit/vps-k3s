@@ -502,6 +502,189 @@ step 4. This recovery path uses only Tailscale SSH or the Lish/Glish
 console — never a public inbound rule beyond the temporary broad `443/tcp`
 allow used while diagnosing.
 
+**This mechanism does not restrict traffic to K3s `LoadBalancer`-type
+Services.** K3s's bundled Traefik `Service` (`traefik`, in `kube-system`)
+is `type: LoadBalancer`, and K3s's own ServiceLB implements that type with
+forwarding rules that bypass `ufw`'s filtering entirely — the steps above
+correctly restrict `443/tcp` at the host firewall, but a client can still
+reach Traefik directly through ServiceLB's own forwarding path, unfiltered
+by any of the rules above. This `ufw`-based mechanism remains the correct,
+documented control for any future host-bound service that is *not*
+fronted by K3s's ServiceLB (a `hostPort`, a `NodePort`, or any listener
+outside Kubernetes entirely) — but for Traefik specifically, see
+[Restricting the K3s LoadBalancer to Cloudflare and designated
+IPs](#restricting-the-k3s-loadbalancer-to-cloudflare-and-designated-ips)
+below.
+
+### Restricting the K3s LoadBalancer to Cloudflare and designated IPs
+
+K3s's ServiceLB honors Kubernetes' native `spec.loadBalancerSourceRanges`
+field on a `LoadBalancer` `Service` when generating its forwarding rules —
+unlike `ufw`, this is a restriction ServiceLB itself enforces, so it
+closes the gap described above. This subsection installs a second,
+independent script that keeps that field on the `traefik` `Service`
+current with Cloudflare's published ranges plus the same designated-IP
+allowlist used above, applied unattended via a daily `systemd` timer. This
+is the first unattended automation in this documentation set that mutates
+live Kubernetes cluster state — every other `kubectl` command elsewhere in
+this repository's docs is an explicit, human-run step. The blast radius is
+narrow (one field, one `Service`), the generator never touches the cluster
+itself, and recovery uses the same Tailscale SSH / Lish path as everything
+else here.
+
+**1. Deploy the script** to the host, the same way as
+`update-cloudflare-ufw.sh` above:
+
+```bash
+scp scripts/update-k3s-lb-source-ranges.sh \
+  <OPERATOR_USER>@<VPS_TAILSCALE_IP_OR_MAGICDNS_NAME>:/tmp/
+```
+
+or paste its contents directly in a Tailscale SSH or Lish session if `scp`
+isn't convenient:
+
+```bash
+sudo tee /usr/local/sbin/update-k3s-lb-source-ranges.sh <<'EOF' >/dev/null
+# ...paste the contents of scripts/update-k3s-lb-source-ranges.sh here...
+EOF
+```
+
+Then install it and create its state directory:
+
+```bash
+sudo install -m 0755 /tmp/update-k3s-lb-source-ranges.sh /usr/local/sbin/update-k3s-lb-source-ranges.sh
+sudo mkdir -p /var/lib/update-k3s-lb-source-ranges
+```
+
+No new configuration file is needed — this script reads `DESIGNATED_IPS`
+from the same `/etc/default/update-cloudflare-ufw` file created above. If
+you want an additional IP allowed through to Traefik specifically without
+allowing it everywhere `update-cloudflare-ufw.sh` also applies to, treat
+that as a separate decision outside the scope of this shared file, rather
+than editing either script.
+
+**2. Run it once manually and apply the first patch by hand**, so the
+mechanism is observed working under direct control before any timer is
+enabled:
+
+```bash
+sudo /usr/local/sbin/update-k3s-lb-source-ranges.sh
+echo "exit code: $?"   # expect 2 on a first run (no prior cache, so always "changed")
+```
+
+Exit code `2` means a patch is ready at
+`/var/lib/update-k3s-lb-source-ranges/patch.json`. Apply it — this is the
+one `kubectl` command in this whole procedure that is not `systemd`-owned,
+run here deliberately by hand first:
+
+```bash
+sudo k3s kubectl patch svc traefik -n kube-system --type merge \
+  -p "$(cat /var/lib/update-k3s-lb-source-ranges/patch.json)"
+sudo k3s kubectl get svc traefik -n kube-system \
+  -o jsonpath='{.spec.loadBalancerSourceRanges}'
+```
+
+Expect the second command to print the same range list logged by the
+script.
+
+**3. Install the `systemd` service and timer.** The service's `ExecStart`
+is a short shell pipeline: run the generator, and apply the patch only
+when its exit code is `2` — never on `0` (nothing changed) or any other
+non-zero (failure):
+
+```bash
+sudo tee /etc/systemd/system/update-k3s-lb-source-ranges.service <<'EOF' >/dev/null
+[Unit]
+Description=Refresh traefik loadBalancerSourceRanges from Cloudflare and designated IPs
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash -c '\
+  /usr/local/sbin/update-k3s-lb-source-ranges.sh; rc=$?; \
+  if [ "$rc" -eq 2 ]; then \
+    /usr/local/bin/k3s kubectl patch svc traefik -n kube-system --type merge \
+      -p "$(cat /var/lib/update-k3s-lb-source-ranges/patch.json)"; \
+  elif [ "$rc" -ne 0 ]; then \
+    exit "$rc"; \
+  fi'
+EOF
+
+sudo tee /etc/systemd/system/update-k3s-lb-source-ranges.timer <<'EOF' >/dev/null
+[Unit]
+Description=Daily refresh of traefik loadBalancerSourceRanges
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now update-k3s-lb-source-ranges.timer
+```
+
+**4. Verify the gap is actually closed** — repeat [Cloudflare edge
+§3](302-cloudflare-edge.md#3-verifying-the-edge-boundary)'s
+direct-origin-should-fail check. Before this section, that check failed to
+fail (ServiceLB let it through anyway); it should now genuinely fail:
+
+```bash
+curl -sSI --resolve "<PORTFOLIO_HOSTNAME>:443:<LINODE_PUBLIC_IPV4>" https://<PORTFOLIO_HOSTNAME>/ --max-time 5
+```
+
+Expect connection refused/timeout, the same as the existing check —
+confirm Cloudflare-proxied access still succeeds, and, if a designated IP
+is configured, confirm a request sourced from that address succeeds
+directly against the origin IP.
+
+**Changing the allowlist**: the only manual change this mechanism ever
+needs — adding or removing a custom IP/CIDR — is made by editing
+`DESIGNATED_IPS` in `/etc/default/update-cloudflare-ufw` (shared with
+`update-cloudflare-ufw.sh` above), then either waiting for the next
+scheduled run or re-running `update-k3s-lb-source-ranges.sh` manually and
+applying its patch as in step 2. **Do not** `kubectl edit` or otherwise
+directly patch the `traefik` `Service`'s `loadBalancerSourceRanges` as a
+normal way to make a change — the script's local cache
+(`/var/lib/update-k3s-lb-source-ranges/current-ranges.txt`) has no way to
+observe a direct edit, so the next scheduled run would see "no change"
+against its own cache and leave a direct edit in place without folding it
+into the managed list.
+
+**Recovering from a direct edit anyway**: if the `Service` was changed
+out-of-band despite the guidance above (or you simply want to force a full
+recompute), clear the cache so the next run treats its freshly computed
+list as changed and reapplies it:
+
+```bash
+sudo rm -f /var/lib/update-k3s-lb-source-ranges/current-ranges.txt
+sudo /usr/local/sbin/update-k3s-lb-source-ranges.sh   # expect exit code 2
+sudo k3s kubectl patch svc traefik -n kube-system --type merge \
+  -p "$(cat /var/lib/update-k3s-lb-source-ranges/patch.json)"
+```
+
+**Rollback**: disable the timer and either clear the restriction entirely
+or restore a specific known-good list, both as explicit, deliberate steps:
+
+```bash
+sudo systemctl disable --now update-k3s-lb-source-ranges.timer
+sudo k3s kubectl patch svc traefik -n kube-system --type merge \
+  -p '{"spec":{"loadBalancerSourceRanges":null}}'   # restores fully open access
+```
+
+This uses only Tailscale SSH or the Lish/Glish console, matching every
+other recovery procedure in this repository.
+
+**IPv6 note**: the generated list includes Cloudflare's IPv6 ranges
+alongside IPv4, but whether K3s's default (likely single-stack) Service
+networking actually enforces those entries against IPv6 traffic reaching
+the node has not been verified as part of this procedure. Test IPv6
+reachability specifically (`curl -6` from outside the tailnet, and from
+outside Cloudflare's ranges) after completing step 4, rather than assuming
+it behaves the same as the verified IPv4 case.
+
 There is no temporary Linode Cloud Firewall SSH rule to remove at this
 point — [Linode foundation](201-linode-foundation.md#2-default-deny-linode-cloud-firewall)
 never created one. Continue to [Cloudflare edge](302-cloudflare-edge.md) to
