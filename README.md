@@ -57,11 +57,13 @@ see the [Dev Container lifecycle scripts](.devcontainer/README.md).
 - [Cloudflare edge](docs/302-cloudflare-edge.md)
 - [Hardening, part 2: baseline services](docs/303-hardening-baseline.md)
 - [Single-node k3s setup](docs/401-k3s-setup.md)
+- [Flux GitOps platform](docs/402-flux-gitops.md)
 - [Private cluster administration](docs/501-administration.md)
 - [Automated maintenance](docs/601-maintenance.md)
 - [Portfolio workload handoff](docs/701-workload-handoff.md)
 - [Secrets and private information](docs/secrets.md)
 - [Primary references](docs/801-references.md)
+- [Operator command cheatsheet](docs/802-cheatsheet.md)
 
 ## OpenSpec
 

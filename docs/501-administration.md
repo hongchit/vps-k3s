@@ -125,10 +125,15 @@ addition on top of cluster-admin.
 
 Apply a dedicated `ClusterRole`/`ClusterRoleBinding` scoped to only the
 resources this platform's administration workflows need — cluster-wide
-**read-only** access to view nodes/pods/events/workloads across namespaces.
-This is not edit access: broader, edit-level permissions are granted
-separately, per-namespace, only as each portfolio project is onboarded
-(see below), never by this manifest:
+**read-only** access to view nodes/pods/events/workloads across namespaces,
+plus read-only access to the Flux `GitRepository`/`Kustomization` custom
+resources from [Flux GitOps platform](402-flux-gitops.md), already
+installed by this point in the run order, so Headlamp can show project
+reconciliation status alongside the workloads it reconciles. This is not
+edit access: broader, edit-level permissions are granted separately,
+per-namespace, only as each portfolio project is onboarded (see [Flux
+GitOps platform §7–§9](402-flux-gitops.md#7-project-onboarding-input)),
+never by this manifest:
 
 ```bash
 sudo k3s kubectl apply -f - <<'EOF'
@@ -142,6 +147,12 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: ["apps", "batch"]
     resources: ["deployments", "statefulsets", "daemonsets", "jobs", "cronjobs"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["source.toolkit.fluxcd.io"]
+    resources: ["gitrepositories"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["kustomize.toolkit.fluxcd.io"]
+    resources: ["kustomizations"]
     verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -370,3 +381,66 @@ headlamp-port-forward.service`; `sudo -H helm --kubeconfig
 the Headlamp Deployment; or `tailscale serve --bg --https=443
 http://127.0.0.1:8080` to re-apply the serve config) once the root cause is
 identified.
+
+## 5.6 Flux administration
+
+The Flux CLI is installed in [Flux GitOps platform
+§1](402-flux-gitops.md#1-installing-the-flux-cli), not here — `402` runs
+before this administration phase in the operator's run order and needs the
+CLI for its own installation and verification steps. This section covers
+the ongoing administration tasks an operator returns to after a project is
+already onboarded.
+
+**Health inspection**:
+
+```bash
+sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml check
+sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml get sources git -A
+sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml get kustomizations -A
+```
+
+Expect every controller `Ready` (`flux check`) and every project's
+`GitRepository`/`Kustomization` `Ready` with a recent `Last reconciled`
+time. A `Kustomization` stuck `False`/`Unknown` is the first sign of a
+project-side problem (a bad manifest, a missing image, an RBAC gap) —
+inspect its status for the specific failure:
+
+```bash
+sudo kubectl describe kustomization <name> -n <PROJECT_NAMESPACE>
+```
+
+**Manual reconciliation** — force an immediate check instead of waiting for
+the next scheduled `interval`, useful when troubleshooting a change that
+should already have landed:
+
+```bash
+sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml reconcile source git <name> -n <PROJECT_NAMESPACE>
+sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml reconcile kustomization <name> -n <PROJECT_NAMESPACE> --with-source
+```
+
+**Suspend/resume** — stop a project's reconciliation temporarily (for
+example, while an operator manually inspects or corrects namespace state)
+without deleting its `GitRepository`/`Kustomization`:
+
+```bash
+sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml suspend kustomization <name> -n <PROJECT_NAMESPACE>
+# ... manual inspection/correction ...
+sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml resume kustomization <name> -n <PROJECT_NAMESPACE>
+```
+
+A suspended `Kustomization` does not prune or reconcile until resumed —
+confirm intended state with
+`sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml get kustomizations -n <PROJECT_NAMESPACE>`
+(status column shows `Suspended`).
+
+**Controller upgrade and recovery**: see [Flux GitOps platform §4 (upgrade
+and rollback)](402-flux-gitops.md#4-flux-upgrade-and-rollback) and [§5
+(removal and recovery)](402-flux-gitops.md#5-flux-removal-and-recovery) —
+both remain administration-phase procedures, run the same way whether this
+is the first installation or a later maintenance pass.
+
+**If Flux itself is unreachable or its controllers are crash-looping**,
+`kubectl`/k9s (5.4) and Headlamp's read-only Flux resource view (5.2) work
+independently of Flux's own health — use them to inspect controller pod
+status and logs (`sudo kubectl logs -n flux-system deploy/source-controller`,
+`deploy/kustomize-controller`) the same way 5.5 diagnoses Headlamp.

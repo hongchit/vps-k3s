@@ -81,16 +81,33 @@ See [Hardening, part 2: baseline services](303-hardening-baseline.md).
 
 See [Single-node K3s setup](401-k3s-setup.md).
 
-## Phase 6: Private cluster administration
+## Phase 6: Flux GitOps platform
+
+- Install the Flux CLI and the `source-controller`/`kustomize-controller`
+  pair into a dedicated `flux-system` namespace, pinned to an explicit
+  version.
+- Verify Flux controller and CRD readiness, and document upgrade,
+  rollback, and removal/recovery procedures.
+- Define the namespace-scoped, least-privilege `flux-deployer` tenancy
+  model each project's Flux `Kustomization` reconciles under.
+- Document the project onboarding input, the local-only render step, the
+  reviewed apply step, the sanitized deployment-target descriptor, and the
+  acceptance gate run before a descriptor is handed to a project.
+
+See [Flux GitOps platform](402-flux-gitops.md).
+
+## Phase 7: Private cluster administration
 
 - Install kubectl and k9s against a protected kubeconfig.
 - Deploy a permanent, Tailscale-only Headlamp with scoped RBAC.
 - Verify Headlamp is reachable from an authorized tailnet client and
   unreachable from the public Internet.
+- Document Flux health inspection, manual reconciliation, suspend/resume,
+  and controller upgrade/recovery as administration tasks.
 
 See [Private cluster administration](501-administration.md).
 
-## Phase 7: Automated maintenance
+## Phase 8: Automated maintenance
 
 - Confirm Ubuntu unattended-upgrades installs security updates and reboots
   only in the documented maintenance window.
@@ -100,12 +117,15 @@ See [Private cluster administration](501-administration.md).
 
 See [Automated maintenance](601-maintenance.md).
 
-## Phase 8: Portfolio workload handoff
+## Phase 9: Portfolio workload handoff
 
 - Document the namespace, resource, secret, ingress, and authentication
   checklist the Python portfolio project must satisfy.
 - Record the memory, disk, retention, and concurrency checkpoints that
   trigger resizing the initial 4 GB Linode.
+- Document the Flux-reconciled Git deployment path as the normal path, and
+  the direct `kubectl`/`helm` procedure as an operator troubleshooting
+  fallback.
 
 See [Portfolio workload handoff](701-workload-handoff.md).
 

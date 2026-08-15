@@ -28,6 +28,7 @@ Unattended-Upgrade::Remove-Unused-Dependencies "true";
 Unattended-Upgrade::Automatic-Reboot "true";
 Unattended-Upgrade::Automatic-Reboot-Time "<MAINTENANCE_WINDOW_HHMM>";
 ```
+
 * Time follows server Timezone. e.g. "03:30" for local time
 
 Only the `-security` origin is enabled — no `-updates` or `-backports`
@@ -109,12 +110,12 @@ spec:
     image: rancher/k3s-upgrade
 ```
 
-- `concurrency: 1` and `cordon: true` are required even for a single node:
+* `concurrency: 1` and `cordon: true` are required even for a single node:
   cordoning prevents new Pods from scheduling onto the node mid-upgrade.
-- `channel: .../stable` matches the initial version selection in [Single-node
+* `channel: .../stable` matches the initial version selection in [Single-node
   K3s setup](401-k3s-setup.md#41-selecting-the-initial-k3s-release) so the first
   automated upgrade is a normal one-minor-version step, not a large jump.
-- The `window` fields are a placeholder pattern; `system-upgrade-controller`
+* The `window` fields are a placeholder pattern; `system-upgrade-controller`
   does not natively enforce a time window on `Plan` resources in the same way
   `unattended-upgrades` does — if the installed controller version lacks
   native window support, gate the `Plan` with a `CronJob` that

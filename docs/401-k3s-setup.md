@@ -122,10 +122,14 @@ once administration (including Headlamp) is also set up.
 
 Once the cluster is verified, inject the Cloudflare Origin CA certificate
 created in [Cloudflare
-edge](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca) as a
-Kubernetes Secret, typed for Traefik's default TLS store. Run this directly
-on the host so the private key never touches a file tracked by Git or a
-shell history entry with an unmasked path:
+edge](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca) as a single,
+platform-owned Kubernetes Secret, and expose it to every project through
+Traefik's `TLSStore` named `default` — Traefik applies the `default`
+TLSStore's certificate across entrypoints regardless of which namespace the
+`TLSStore` object itself is defined in, so this is the only place the
+private key needs to exist. Run the Secret creation directly on the host so
+the private key never touches a file tracked by Git or a shell history
+entry with an unmasked path:
 
 ```bash
 sudo k3s kubectl create namespace edge
@@ -135,25 +139,67 @@ sudo k3s kubectl create secret tls cloudflare-origin-cert \
   --key=/path/outside/repo/origin-key.pem
 ```
 
-This Secret lives in the `edge` namespace and is not directly usable by a
-project's own `Ingress`/`IngressRoute` — a Kubernetes `Ingress`'s TLS
-Secret must be in the same namespace as the `Ingress` itself. Each project
-namespace creates its own copy of the same cert/key material as a
-`cloudflare-origin-cert` Secret, documented with the exact command in
-[Portfolio workload handoff
-§7.6](701-workload-handoff.md#76-deploying-a-workload-into-a-provisioned-namespace);
-this repository does not define application-specific ingress objects.
+**Before relying on the `default` TLSStore, verify the installed K3s-bundled
+Traefik version actually resolves it across namespaces** — this is a
+Traefik behavior this documentation depends on, not a Kubernetes-API
+guarantee, so confirm it against the specific version in place rather than
+assuming it:
+
+```bash
+sudo k3s kubectl apply -f - <<'EOF'
+apiVersion: traefik.io/v1alpha1
+kind: TLSStore
+metadata:
+  name: default
+  namespace: edge
+spec:
+  defaultCertificate:
+    secretName: cloudflare-origin-cert
+EOF
+```
+
+Then exercise [Portfolio workload handoff §7.7's platform readiness smoke
+test](701-workload-handoff.md#77-platform-readiness-smoke-test), which
+deploys a throwaway `Ingress` requesting TLS with **no** `tls.secretName`
+of its own — if the smoke test's `curl` succeeds over HTTPS, the `default`
+TLSStore resolved correctly and every project's `Ingress` can omit
+`tls.secretName` the same way. Record the Traefik version checked and the
+result here once verified for this deployment.
+
+**If verification fails** (the smoke test's `Ingress` cannot resolve TLS
+without its own Secret), fall back to a namespace-local copy of the same
+certificate/key material instead — created by the operator, never
+committed to Git, and never created by a project's own `flux-deployer`
+ServiceAccount:
+
+```bash
+sudo k3s kubectl create secret tls cloudflare-origin-cert \
+  --namespace project-<PROJECT_NAME> \
+  --cert=/path/outside/repo/origin.pem \
+  --key=/path/outside/repo/origin-key.pem
+```
+
+A project's `Ingress` then sets `tls.secretName: cloudflare-origin-cert`
+explicitly (resolved within its own namespace) instead of relying on the
+platform default. Record this fallback as a deliberate, dated decision
+rather than silently reverting to it — see [Flux GitOps platform
+§10](402-flux-gitops.md#10-deployment-target-descriptor) for how a
+project's deployment-target descriptor records which TLS mode applies to
+it. Either way, the certificate and private key are never regenerated for
+this step — both paths reuse the single certificate/key pair from
+[Cloudflare edge §1](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca).
 
 ## 4.4 Bounded multi-project tenancy foundations
 
-These are public-safe, placeholder-named examples a consuming project
-adapts — not a deployment this repository performs. K3s's default
+These are public-safe, placeholder-named examples showing the *shape* of
+what a project namespace receives — not a deployment this repository
+performs, and not the procedure an operator runs by hand. K3s's default
 networking is **not** a hostile multi-tenant boundary; namespaces and RBAC
 here provide organizational containment among trusted, self-owned portfolio
 projects, not isolation from an untrusted tenant.
 
 ```yaml
-# namespace-template.yaml
+# rendered by scripts/render-project-onboarding.sh — see 402 §8
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -162,31 +208,43 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: project-<PROJECT_NAME>-deployer
+  name: flux-deployer
   namespace: project-<PROJECT_NAME>
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: project-<PROJECT_NAME>-editor
+  name: flux-deployer
   namespace: project-<PROJECT_NAME>
 rules:
-  - apiGroups: ["", "apps", "batch", "networking.k8s.io"]
-    resources: ["*"]
-    verbs: ["*"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: project-<PROJECT_NAME>-editor-binding
+  name: flux-deployer-binding
   namespace: project-<PROJECT_NAME>
 subjects:
   - kind: ServiceAccount
-    name: project-<PROJECT_NAME>-deployer
+    name: flux-deployer
     namespace: project-<PROJECT_NAME>
 roleRef:
   kind: Role
-  name: project-<PROJECT_NAME>-editor
+  name: flux-deployer
   apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: v1
@@ -218,42 +276,28 @@ spec:
     pods: "10"
 ```
 
-The quota values above are conservative starting points for a 4 GB host
-running multiple projects simultaneously; a project needing more must
-justify it against the checkpoints in [Portfolio workload
-handoff](701-workload-handoff.md#75-resize-checkpoints).
+This is a deliberately narrower `Role` than an earlier version of this
+document used (`resources: ["*"]`, `verbs: ["*"]`): `flux-deployer` is
+scoped to exactly the workload kinds Flux reconciliation needs
+(Deployments, Services, Ingresses, plus read-only ReplicaSets/Pods) and
+grants nothing on Secrets, RBAC objects, Nodes, Namespaces, or another
+project's namespace. The quota values above are conservative starting
+points for a 4 GB host running multiple projects simultaneously; a project
+needing more must justify it against the checkpoints in [Portfolio
+workload handoff](701-workload-handoff.md#75-resize-checkpoints).
 
-Substitute `<PROJECT_NAME>` consistently across all six references above
-(the `Namespace`, and the `namespace:` field on the `ServiceAccount`,
-`Role`, `RoleBinding`, `LimitRange`, and `ResourceQuota`) before applying:
-
-```bash
-sudo k3s kubectl apply -f namespace-template.yaml
-```
-
-Verify every object was created:
-
-```bash
-sudo k3s kubectl get namespace project-<PROJECT_NAME>
-sudo k3s kubectl get sa,role,rolebinding,limitrange,resourcequota -n project-<PROJECT_NAME>
-```
-
-Expect the namespace `Active`, and all five other objects present.
-
-Confirm the RBAC boundary holds in both directions — the project's deployer
-can act within its own namespace, and nowhere else:
-
-```bash
-sudo k3s kubectl auth can-i '*' '*' --as=system:serviceaccount:project-<PROJECT_NAME>:project-<PROJECT_NAME>-deployer -n project-<PROJECT_NAME>
-# expect: yes
-
-sudo k3s kubectl auth can-i '*' '*' --as=system:serviceaccount:project-<PROJECT_NAME>:project-<PROJECT_NAME>-deployer -n admin
-# expect: no
-```
-
-Once the namespace foundation is verified, continue to [Portfolio workload
-handoff §7.6](701-workload-handoff.md#76-deploying-a-workload-into-a-provisioned-namespace)
-to deploy a workload into it.
+**The operator does not hand-edit or hand-apply this YAML.** It is
+generated, reviewed, and applied through the project onboarding procedure
+in [Flux GitOps platform §7–§9](402-flux-gitops.md#7-project-onboarding-input)
+— including the accompanying `GitRepository`/`Kustomization` resources
+this section doesn't show, since a project's Flux tenancy is more than
+just namespace/RBAC/quota. Once that procedure's own verification passes
+(namespace `Active`, all objects present, RBAC boundary confirmed in both
+directions), continue to [Flux GitOps platform
+§10](402-flux-gitops.md#10-deployment-target-descriptor) for the
+descriptor handed to the project, and to [Portfolio workload handoff
+§7.6](701-workload-handoff.md#76-deploying-a-workload-into-a-provisioned-namespace)
+for how the project itself then deploys into it.
 
 ## 4.5 Kubeconfig and token handling
 

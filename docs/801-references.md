@@ -62,6 +62,18 @@ Reviewed: 2026-08-01
 - [Helm installation](https://helm.sh/docs/intro/install/)
 - [Helm APT package repository](https://packages.buildkite.com/helm-linux/helm-debian)
 
+## Flux
+
+Reviewed: 2026-08-14
+
+- [Flux documentation](https://fluxcd.io/flux/)
+- [Flux installation](https://fluxcd.io/flux/installation/)
+- [`flux install` CLI reference](https://fluxcd.io/flux/cmd/flux_install/)
+- [GitRepository source](https://fluxcd.io/flux/components/source/gitrepositories/)
+- [Kustomization](https://fluxcd.io/flux/components/kustomize/kustomizations/)
+- [Flux multi-tenancy](https://fluxcd.io/flux/installation/configuration/multitenancy/)
+- [Flux releases](https://github.com/fluxcd/flux2/releases)
+
 ## Headlamp and k9s
 
 Reviewed: 2026-07-27

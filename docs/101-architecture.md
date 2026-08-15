@@ -18,7 +18,7 @@ layer's remote actions.
 | --- | --- | --- |
 | Provider and edge | Linode account, Linode Cloud Firewall, Cloudflare DNS and Origin CA | [Linode foundation](201-linode-foundation.md), [Cloudflare edge](302-cloudflare-edge.md) |
 | Host | Ubuntu bootstrap, operator account, Tailscale, host firewall, AppArmor, logging, unattended updates | [Hardening, part 1: Lish bootstrap and Tailscale](301-hardening-bootstrap.md), [Hardening, part 2: baseline services](303-hardening-baseline.md) |
-| Cluster | K3s installation, Secret encryption, namespaces/RBAC/quotas, K3s upgrades | [Single-node K3s setup](401-k3s-setup.md), [Automated maintenance](601-maintenance.md) |
+| Cluster | K3s installation, Secret encryption, namespaces/RBAC/quotas, the Flux GitOps platform and project onboarding, K3s upgrades | [Single-node K3s setup](401-k3s-setup.md), [Flux GitOps platform](402-flux-gitops.md), [Automated maintenance](601-maintenance.md) |
 | Administration | kubectl, k9s, private Headlamp | [Private cluster administration](501-administration.md) |
 | Workload | Python application, PostgreSQL/pgvector, Kestra, Prometheus, Grafana | [Portfolio workload handoff](701-workload-handoff.md) (contract only; deployment lives in the Python project) |
 
@@ -60,7 +60,10 @@ VPS -X-> operator devices
 This platform intentionally excludes:
 
 - Multi-node or high-availability Kubernetes, and an external K3s datastore.
-- Custom CNI networking, advanced network policy, GitOps, or a service mesh.
+- Custom CNI networking, advanced network policy, or a service mesh.
+- Flux image automation/promotion, SOPS, or Argo CD — this platform's
+  GitOps scope is source (`GitRepository`) and reconciliation
+  (`Kustomization`) only; see [Flux GitOps platform](402-flux-gitops.md).
 - External secret management, database operators, or Rancher.
 - CrowdSec, AIDE, Wazuh/OSSEC, or Loki.
 - Off-site backup automation or formal disaster-recovery objectives.

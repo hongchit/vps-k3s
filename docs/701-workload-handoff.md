@@ -21,12 +21,16 @@ The Python portfolio project owns, versions, and deploys:
 
 This repository owns the host, K3s installation, namespace/RBAC/quota
 foundations ([Single-node K3s setup](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations)),
-private administration ([Private cluster
-administration](501-administration.md)), and automated platform maintenance
-([Automated maintenance](601-maintenance.md)). It never selects a version for,
-or deploys, any of the workloads listed above. When this change is
-implemented and verified, no portfolio application or database exists on
-the cluster — only the platform foundation does.
+the Flux GitOps platform — including each project's `GitRepository`,
+`Kustomization`, and least-privilege `flux-deployer` RBAC, and the
+sanitized deployment-target descriptor generated for it
+([Flux GitOps platform](402-flux-gitops.md)) — private administration
+([Private cluster administration](501-administration.md)), and automated
+platform maintenance ([Automated maintenance](601-maintenance.md)). It
+never selects a version for, or deploys, any of the workloads listed
+above. When this change is implemented and verified, no portfolio
+application or database exists on the cluster — only the platform
+foundation does.
 
 ## 7.2 Everything runs under K3s
 
@@ -49,9 +53,13 @@ provides the mechanism; the owning project provides the values.
 - [ ] **Namespace ownership**: deploys only into its own `project-<name>`
       namespace (or `admin`/`edge` only for platform-level components
       defined by this repository).
-- [ ] **Explicit versions**: every container image and Helm chart is
-      pinned to an explicit tag/version — no `latest`, no unpinned chart
-      version.
+- [ ] **Explicit versions**: every container image is pinned to an
+      immutable digest (`image: <repo>@sha256:<digest>`, not a mutable tag
+      such as `:latest` or even an explicit version tag) — see [Flux
+      GitOps platform](402-flux-gitops.md) for why: the reviewed Git
+      commit that Flux reconciles should record exactly which image
+      identity is running. Any Helm chart used is likewise pinned to an
+      explicit chart version — no unpinned chart version.
 - [ ] **Resource bounds**: every container declares CPU/memory `requests`
       and `limits` that fit within the namespace's `LimitRange` and
       `ResourceQuota` ([Single-node K3s
@@ -64,9 +72,11 @@ provides the mechanism; the owning project provides the values.
       secret values — consistent with [Secrets and private
       information](secrets.md).
 - [ ] **Ingress classification**: any public HTTP(S) route is declared
-      through Traefik using the Cloudflare Origin CA Secret from [Single-node
-      K3s setup](401-k3s-setup.md#origin-tls-for-public-ingress) — never a
-      NodePort or a route that bypasses Cloudflare. Any administrative or
+      through Traefik, TLS-terminated by the platform-managed Origin
+      certificate from [Single-node K3s
+      setup](401-k3s-setup.md#origin-tls-for-public-ingress) — never a
+      NodePort or a route that bypasses Cloudflare, and never a project's
+      own copy of the certificate's private key. Any administrative or
       debug UI follows the private-only pattern in [Private cluster
       administration](501-administration.md) instead of public ingress.
 - [ ] **Authentication**: any publicly reachable endpoint enforces
@@ -126,64 +136,66 @@ notes outside Git; this repository does not track live capacity metrics.
 
 ## 7.6 Deploying a workload into a provisioned namespace
 
-This section documents the generic, human-run procedure for deploying a
-project's workload once its namespace foundation exists — it is guidance
-for the operator or project maintainer to follow themselves. **No script
-or automation in this repository performs any step of it**, consistent
-with every other remote-action section in this documentation set.
+This section documents two paths for getting a project's workload running
+once its namespace/Flux foundation exists ([Flux GitOps platform
+§7–§9](402-flux-gitops.md#7-project-onboarding-input)). Both are guidance
+for the operator or project maintainer to follow themselves — **no script
+or automation in this repository performs any step of either path**,
+consistent with every other remote-action section in this documentation
+set.
 
-**Prerequisite**: the project's namespace/RBAC/quota foundation from
-[Single-node K3s setup
-§4.4](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations) is
-applied and verified. For any workload that needs a public HTTPS route,
-the Cloudflare Origin CA Secret from [Single-node K3s setup: Origin TLS for
-public ingress](401-k3s-setup.md#origin-tls-for-public-ingress) also
-exists in the `edge` namespace.
-
-**What a project typically supplies**: the common object kinds are a
-`Deployment` or `StatefulSet`, a `Service`, an `Ingress`/`IngressRoute`
-(referencing a `cloudflare-origin-cert` TLS Secret **in the project's own
-namespace** — see below — for TLS on any public route), `Secret`s created
-out-of-band and never committed (see [Secrets and private
-information](secrets.md)), and, if the workload is stateful, a
+**What a project typically supplies**, on either path: the common object
+kinds are a `Deployment` or `StatefulSet`, a `Service`, an `Ingress`
+requesting TLS through the platform's Traefik `default` TLSStore (see
+[Single-node K3s setup: Origin TLS for public
+ingress](401-k3s-setup.md#origin-tls-for-public-ingress) — no per-namespace
+certificate copy, no `tls.secretName` referencing platform material),
+`Secret`s created out-of-band and never committed (see [Secrets and
+private information](secrets.md)), and, if the workload is stateful, a
 `PersistentVolumeClaim`. These are the common shapes, not a requirement —
-a workload may need a different combination (e.g. a `StatefulSet` instead
-of a `Deployment`, or multiple `Service`s). This section does not show
+a workload may need a different combination. This section does not show
 example manifest content: what these objects contain is the consuming
-project's own design, per [7.1](#71-ownership-boundary).
-
-**Copying the Origin CA Secret into the project's namespace**: a
-Kubernetes `Ingress`'s `tls.secretName` must reference a Secret in the
-*same* namespace as the `Ingress` — this platform's default Traefik
-configuration does not resolve a TLS Secret across namespaces. The
-`edge/cloudflare-origin-cert` Secret from [Single-node K3s setup: Origin
-TLS for public ingress](401-k3s-setup.md#origin-tls-for-public-ingress) is
-therefore not directly usable by a project's own `Ingress`; each project
-namespace needs its own copy of the same cert/key material before its
-`Ingress` can reference it:
-
-```bash
-sudo k3s kubectl create secret tls cloudflare-origin-cert \
-  --namespace project-<PROJECT_NAME> \
-  --cert=/path/outside/repo/origin.pem \
-  --key=/path/outside/repo/origin-key.pem
-```
-
-This reuses the same certificate and private key files already downloaded
-once in [Cloudflare edge §1](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca)
-and injected into the `edge` namespace above — it does not create or
-download a new certificate, only a second, namespace-scoped copy of the
-existing one, run directly on the host for the same reason as the original
-Secret (the private key never touches a tracked file or shell history).
-The project's `Ingress`/`IngressRoute` then references `secretName:
-cloudflare-origin-cert` (no `edge/` prefix — it resolves within the
-project's own namespace) instead of the `edge`-namespace Secret.
+project's own design, per [7.1](#71-ownership-boundary). Every image
+reference uses an immutable digest, per [7.3](#73-consuming-project-checklist).
 
 **Where this configuration lives**: the consuming project's own
-repository. This repository holds no workload manifests, Helm charts, or
-`values.yaml` for any specific project, before or after this section.
+repository, at the `manifestPath` named in its deployment-target
+descriptor ([Flux GitOps platform
+§10](402-flux-gitops.md#10-deployment-target-descriptor)). This repository
+holds no workload manifests, Helm charts, or `values.yaml` for any
+specific project, before or after this section.
 
-**Applying it**, scoped to the project's own namespace, using access
+### Normal path: a reviewed Git change, reconciled by Flux
+
+This is the platform's normal deployment path. A project maintainer merges
+a reviewed manifest change into the branch named in their deployment
+target's `repository.trackedBranch` — nothing else. Flux's
+`source-controller` picks up the new commit on its `GitRepository`'s next
+`interval` (or immediately, if an operator runs [Flux GitOps platform
+§6](402-flux-gitops.md#6-project-reconciliation-identity)'s manual
+reconcile), and `kustomize-controller` applies the change, impersonating
+that environment's `flux-deployer` ServiceAccount. The project maintainer
+never runs `kubectl` or `helm` against this cluster, never holds a
+kubeconfig, ServiceAccount token, or SSH access to it.
+
+**Verifying it deployed**:
+
+```bash
+sudo flux --kubeconfig=/etc/rancher/k3s/k3s.yaml get kustomizations -n project-<PROJECT_NAME>
+sudo kubectl rollout status deployment/<name> -n project-<PROJECT_NAME>
+sudo kubectl get pods -n project-<PROJECT_NAME>
+```
+
+Expect the `Kustomization` `Ready` with a `Last reconciled` time matching
+the merged commit, rollout completion, and pod readiness — confirming this
+satisfies [7.3](#73-consuming-project-checklist)'s "Verification"
+checklist item.
+
+### Fallback path: direct kubectl/helm, for operator troubleshooting only
+
+This is **not** the normal path — it is an operator's fallback for
+inspecting or intervening directly (for example, debugging a stuck
+`Kustomization`), scoped to the project's own namespace, using access
 already established in [Private cluster
 administration](501-administration.md) (`kubectl`/k9s per
 [5.4](501-administration.md#54-kubectl-and-k9s), or Headlamp):
@@ -199,22 +211,20 @@ helm install <release-name> <chart> --namespace project-<PROJECT_NAME>
 helm upgrade <release-name> <chart> --namespace project-<PROJECT_NAME>
 ```
 
-**Verifying it deployed**:
-
-```bash
-kubectl rollout status deployment/<name> -n project-<PROJECT_NAME>
-kubectl get pods -n project-<PROJECT_NAME>
-```
-
-Confirming rollout completion and pod readiness here is what satisfies
-[7.3](#73-consuming-project-checklist)'s "Verification" checklist item.
+A change applied this way is **not** recorded in Git and will be
+overwritten or pruned on the project's next Flux reconciliation
+(`prune: true` — [Flux GitOps platform
+§7](402-flux-gitops.md#7-project-onboarding-input)) unless the operator
+also suspends that `Kustomization` first
+([501 §5.6](501-administration.md#56-flux-administration)). Use this path
+to diagnose a problem, not to ship a routine change.
 
 Container images, Helm charts, database engines, and their versions are
 never specified by this section or this repository — they remain the
 consuming project's own decisions per [7.1](#71-ownership-boundary). This
 section names object kinds and platform-provided references only.
 
-To confirm this procedure and the edge boundary work together end to end
+To confirm the normal path and the edge boundary work together end to end
 on the platform's real hostname — including the apex specifically — see
 [7.7 Platform readiness smoke test](#77-platform-readiness-smoke-test).
 
@@ -230,12 +240,18 @@ own procedure to a throwaway, generic fixture and tears it down
 immediately after.
 
 **Prerequisite**: the platform layers this drill exercises are already
-individually verified — the namespace/RBAC/quota foundation pattern
-([4.4](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations)),
-the Origin CA Secret ([Origin TLS for public
-ingress](401-k3s-setup.md#origin-tls-for-public-ingress)), and Cloudflare
-DNS/firewall ([Cloudflare edge
-§1](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca)).
+individually verified — the platform Origin CA Secret ([Origin TLS for
+public ingress](401-k3s-setup.md#origin-tls-for-public-ingress)) and
+Cloudflare DNS/firewall ([Cloudflare edge
+§1](302-cloudflare-edge.md#1-cloudflare-dns-and-origin-ca)). This drill is
+also [Origin TLS for public ingress](401-k3s-setup.md#origin-tls-for-public-ingress)'s
+own documented way to verify the platform `default` TLSStore before
+relying on it for real projects — that's why it uses a plain namespace and
+a direct `kubectl` deployment rather than the Flux onboarding procedure
+([Flux GitOps platform §7–§9](402-flux-gitops.md#7-project-onboarding-input)):
+this drill tests the edge/TLS boundary specifically, not project
+tenancy/RBAC, so it doesn't need a `flux-deployer` ServiceAccount, a
+`GitRepository`, or a Git repository to reconcile from.
 
 **1. Confirm the apex is covered by the Origin CA certificate.** A
 wildcard entry (`*.<PORTFOLIO_DOMAIN>`) does **not** cover the bare apex
@@ -246,38 +262,44 @@ certificate, or the API). If the apex is missing, follow [Cloudflare edge
 certificate creation/reissue steps to add it — this drill does not define
 a separate certificate procedure.
 
-**2. Provision a disposable placeholder namespace**, following
-[4.4](401-k3s-setup.md#44-bounded-multi-project-tenancy-foundations)
-exactly, substituting `<PROJECT_NAME>` with a throwaway name such as
-`smoketest`:
+**2. Provision a disposable placeholder namespace** — just the namespace,
+no RBAC or quota scaffolding, since this drill runs directly with the
+operator's own cluster access rather than through the Flux onboarding
+procedure:
 
 ```bash
-sudo k3s kubectl apply -f namespace-template.yaml   # <PROJECT_NAME> = smoketest
+sudo kubectl create namespace project-smoketest
 ```
 
 **3. Deploy a stock, unmodified static-content workload** — no custom
 image, no build step, and no manifest committed to this or any repository,
-just a container that answers HTTP. First, copy the Origin CA cert into
-this namespace too, per [7.6's Origin CA Secret
-step](#76-deploying-a-workload-into-a-provisioned-namespace) — a project's
-`Ingress` cannot reference the `edge`-namespace Secret directly:
+just a container that answers HTTP, with an `Ingress` that requests TLS
+**without** its own `tls.secretName` — this is the specific behavior that
+proves the platform `default` TLSStore resolves the certificate on its
+own:
 
 ```bash
-sudo k3s kubectl create secret tls cloudflare-origin-cert \
-  --namespace project-smoketest \
-  --cert=/path/outside/repo/origin.pem \
-  --key=/path/outside/repo/origin-key.pem
-kubectl create deployment smoketest --image=nginx:alpine -n project-smoketest
-kubectl expose deployment smoketest --port=80 -n project-smoketest
-kubectl create ingress smoketest \
+sudo kubectl create deployment smoketest --image=nginx:alpine -n project-smoketest
+sudo kubectl expose deployment smoketest --port=80 -n project-smoketest
+sudo kubectl create ingress smoketest \
   --class=traefik \
-  --rule="<PORTFOLIO_DOMAIN>/*=smoketest:80,tls=cloudflare-origin-cert" \
+  --rule="<PORTFOLIO_DOMAIN>/*=smoketest:80" \
   -n project-smoketest
 ```
 
 Substitute `<PORTFOLIO_DOMAIN>` with the platform's real apex hostname —
 deliberately the apex, not a subdomain, since that's the coverage gap step
 1 checks for.
+
+If step 4's `curl` fails specifically on the TLS handshake (not on
+routing), the `default` TLSStore isn't resolving as expected — before
+troubleshooting further, apply [Origin TLS for public
+ingress](401-k3s-setup.md#origin-tls-for-public-ingress)'s documented
+fallback (a namespace-local Secret copy, this namespace's `Ingress`
+re-created with `tls=cloudflare-origin-cert` added to the `--rule` above)
+and re-run step 4 to confirm the fallback itself works, then record the
+TLSStore verification as failed for this Traefik version per that
+section.
 
 **4. Verify end to end**, reusing [Cloudflare edge
 §3](302-cloudflare-edge.md#3-verifying-the-edge-boundary)'s existing
@@ -287,8 +309,8 @@ access), plus [7.6](#76-deploying-a-workload-into-a-provisioned-namespace)'s
 rollout and pod-readiness checks:
 
 ```bash
-kubectl rollout status deployment/smoketest -n project-smoketest
-kubectl get pods -n project-smoketest
+sudo kubectl rollout status deployment/smoketest -n project-smoketest
+sudo kubectl get pods -n project-smoketest
 curl -sSI https://<PORTFOLIO_DOMAIN>/
 ```
 
@@ -304,7 +326,7 @@ portfolio directory is a separate project's own deployment, not this
 drill's output:
 
 ```bash
-kubectl delete namespace project-smoketest
+sudo kubectl delete namespace project-smoketest
 ```
 
 Also remove any DNS record added solely for this test. If the apex record

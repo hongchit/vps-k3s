@@ -13,10 +13,12 @@ readonly DOC_FILES=(
   docs/302-cloudflare-edge.md
   docs/303-hardening-baseline.md
   docs/401-k3s-setup.md
+  docs/402-flux-gitops.md
   docs/501-administration.md
   docs/601-maintenance.md
   docs/701-workload-handoff.md
   docs/801-references.md
+  docs/802-cheatsheet.md
   docs/roadmap.md
   docs/secrets.md
 )
